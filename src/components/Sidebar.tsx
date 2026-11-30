@@ -2,8 +2,8 @@ import {
   Check,
   Clock3,
   Cloud,
+  GripVertical,
   Heart,
-  Library,
   ListChecks,
   ListMusic,
   Loader2,
@@ -28,8 +28,7 @@ import { clampMenuPos } from "../utils";
 import { useDragList } from "../hooks/useDragList";
 import type { ViewName } from "../types";
 
-const NAV: { key: ViewName; zh: string; en: string; icon: typeof Library }[] = [
-  { key: "library", zh: "资料库", en: "Library", icon: Library },
+const NAV: { key: ViewName; zh: string; en: string; icon: typeof Heart }[] = [
   { key: "liked", zh: "我喜欢", en: "Liked", icon: Heart },
   { key: "recent", zh: "最近播放", en: "Recently Played", icon: Clock3 },
   { key: "netease", zh: "网易云", en: "NetEase", icon: Cloud },
@@ -70,13 +69,17 @@ export default function Sidebar() {
   // 右键删除二次确认：第一次点"删除"只置位，再点"确认删除"才真删
   const [confirmDel, setConfirmDel] = useState<number | null>(null);
   const [skinOpen, setSkinOpen] = useState(false);
-  // 长按拖动排序：行序列 = 本地 state 的播放列表顺序
-  const { rowProps } = useDragList((from, to) => {
-    const ids = playlists.map((p) => p.id);
-    const [moved] = ids.splice(from, 1);
-    ids.splice(to, 0, moved);
-    void reorderPlaylists(ids);
-  });
+  // 拖动或长按排序：行序列 = 本地 state 的播放列表顺序（左键直接上下拖或长按即可）
+  const { rowProps, setEnabled } = useDragList(
+    (from, to) => {
+      const ids = playlists.map((p) => p.id);
+      const [moved] = ids.splice(from, 1);
+      ids.splice(to, 0, moved);
+      void reorderPlaylists(ids);
+    },
+    { dragOnMove: true, holdMs: 160 }
+  );
+  setEnabled(!batchMode && playlists.length > 1);
 
   // 计数 = 本地喜欢 + 在线喜欢（与“我喜欢”视图显示的内容一致）
   const likedCount = useMemo(
@@ -342,16 +345,17 @@ export default function Sidebar() {
             const originTip =
               p.originName && p.originName !== p.name
                 ? tr(
-                    `原名：${p.originName}（长按可拖动排序）`,
-                    `Original: ${p.originName} (hold & drag to reorder)`
+                    `原名：${p.originName}（上下拖动或长按可排序）`,
+                    `Original: ${p.originName} (drag to reorder)`
                   )
-                : tr("长按可拖动排序", "Hold & drag to reorder");
+                : tr("上下拖动或长按可排序", "Drag to reorder");
             return (
-              <div key={p.id} {...(batchMode ? {} : rowProps(i))}>
+              <div key={p.id} className="select-none" {...(batchMode ? {} : rowProps(i))}>
                 <div
                   role="button"
                   tabIndex={-1}
                   title={batchMode ? undefined : originTip}
+                  onDragStart={(ev) => ev.preventDefault()}
                   onClick={() => {
                     if (batchMode) {
                       setBatchSel((prev) => {
@@ -371,7 +375,7 @@ export default function Sidebar() {
                   }}
                   className={
                     isSkeuo
-                      ? `nav-item h-9 pl-2.5 pr-2 rounded-lg flex items-center gap-2 text-[12.5px] transition-all cursor-pointer ${
+                      ? `group nav-item h-9 pl-2.5 pr-2 rounded-lg flex items-center gap-2 text-[12.5px] transition-all cursor-pointer ${
                           checked
                             ? "bg-[var(--accent-weak)] text-[var(--accent-strong)]"
                             : active
@@ -379,14 +383,14 @@ export default function Sidebar() {
                             : "text-[var(--ink-2)] hover:text-[var(--ink)]"
                         }`
                       : isLiquid
-                      ? `nav-item h-9 pl-3 pr-2.5 rounded-xl flex items-center gap-2.5 text-[13px] transition-all cursor-pointer ${
+                      ? `group nav-item h-9 pl-3 pr-2.5 rounded-xl flex items-center gap-2.5 text-[13px] transition-all cursor-pointer ${
                           checked
                             ? "bg-[var(--accent-weak)] text-[var(--accent-strong)]"
                             : active
                             ? "bg-[var(--shade-strong)] text-[var(--ink)] font-medium"
                             : "text-[var(--ink-2)] hover:text-[var(--ink)] hover:bg-[var(--shade-hover)]"
                         }`
-                      : `nav-item h-10 pl-3 pr-3 rounded-xl flex items-center gap-2.5 text-[13px] transition-all cursor-pointer ${
+                      : `group nav-item h-10 pl-3 pr-3 rounded-xl flex items-center gap-2.5 text-[13px] transition-all cursor-pointer ${
                           checked
                             ? "bg-[var(--accent-weak)] text-[var(--accent-strong)]"
                             : active
@@ -415,16 +419,31 @@ export default function Sidebar() {
                       {checked && <Check size={12} strokeWidth={3} />}
                     </span>
                   ) : (
-                    <ListMusic
-                      size={isSkeuo ? 14 : 15}
-                      className={
-                        active
-                          ? isSkeuo || isLiquid
-                            ? "text-[var(--accent-strong)]"
-                            : "text-[var(--accent)]"
-                          : "text-[var(--ink-3)]"
-                      }
-                    />
+                    <span
+                      data-drag-handle={playlists.length > 1 ? "" : undefined}
+                      className={`relative shrink-0 flex items-center justify-center ${
+                        playlists.length > 1 ? "cursor-grab active:cursor-grabbing" : ""
+                      }`}
+                    >
+                      <ListMusic
+                        size={isSkeuo ? 14 : 15}
+                        className={`${
+                          playlists.length > 1 ? "group-hover:opacity-0 transition-opacity" : ""
+                        } ${
+                          active
+                            ? isSkeuo || isLiquid
+                              ? "text-[var(--accent-strong)]"
+                              : "text-[var(--accent)]"
+                            : "text-[var(--ink-3)]"
+                        }`}
+                      />
+                      {playlists.length > 1 && (
+                        <GripVertical
+                          size={isSkeuo ? 14 : 15}
+                          className="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity text-[var(--ink-2)]"
+                        />
+                      )}
+                    </span>
                   )}
                   <span className="truncate">{p.name}</span>
                   <span
@@ -643,7 +662,7 @@ export default function Sidebar() {
               viewParam != null &&
               batchSel.has(viewParam)
             ) {
-              setView("library");
+              setView("liked");
             }
             setBatchSel(new Set());
             setBatchMode(false);

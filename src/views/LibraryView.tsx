@@ -899,8 +899,8 @@ export default function LibraryView({ mode }: { mode: Mode }) {
                 ? { label: tr("添加音乐文件夹", "Add Music Folder"), onClick: addFolderByDialog }
                 : mode === "liked"
                   ? {
-                      label: tr("去资料库逛逛", "Browse Library"),
-                      onClick: () => useStore.getState().setView("library"),
+                      label: tr("去网易云逛逛", "Browse NetEase"),
+                      onClick: () => useStore.getState().setView("netease"),
                     }
                   : undefined
             }

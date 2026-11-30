@@ -58,7 +58,7 @@ export const createPlaylistSlice: StateCreator<Store, [], [], Fields> = (set, ge
       await api.deletePlaylist(id);
       await get().refreshPlaylists();
       if (get().view === "playlist" && get().viewParam === id) {
-        set({ view: "library" });
+        set({ view: "liked" });
       }
       get().toast(tr("播放列表已删除", "Playlist deleted"), "success");
     } catch (e) {
@@ -75,7 +75,7 @@ export const createPlaylistSlice: StateCreator<Store, [], [], Fields> = (set, ge
         get().viewParam != null &&
         ids.includes(get().viewParam as number)
       ) {
-        set({ view: "library" });
+        set({ view: "liked" });
       }
       get().toast(
         tr(`已删除 ${ids.length} 个播放列表`, `Deleted ${ids.length} playlist${ids.length === 1 ? "" : "s"}`),

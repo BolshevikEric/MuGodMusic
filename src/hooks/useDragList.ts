@@ -26,15 +26,30 @@ const CLICK_QUIET_MS = 400; // 拖拽结束后吞 click/dblclick 的窗口
 const EDGE = 48; // 距滚动容器上下边缘多少 px 内开始自动滚动
 const MAX_SCROLL = 14; // 自动滚动每帧最大像素
 
-export function useDragList(onSubmit: (from: number, to: number) => void) {
+export interface UseDragListOptions {
+  /** 左键按住并移动超 SLOP_PX 即刻开始拖拽（适合侧边栏歌单等无需防滚动误触的列表） */
+  dragOnMove?: boolean;
+  /** 长按触发时间（默认 250ms） */
+  holdMs?: number;
+}
+
+export function useDragList(
+  onSubmit: (from: number, to: number) => void,
+  options?: UseDragListOptions
+) {
   const submitRef = useRef(onSubmit);
   submitRef.current = onSubmit;
+  const dragOnMoveRef = useRef(Boolean(options?.dragOnMove));
+  dragOnMoveRef.current = Boolean(options?.dragOnMove);
+  const holdMsRef = useRef(options?.holdMs ?? HOLD_MS);
+  holdMsRef.current = options?.holdMs ?? HOLD_MS;
   /** 拖拽总开关（调用方每次渲染更新；false 时长按不进入拖拽） */
   const enabledRef = useRef(true);
 
   const st = useRef({
     pressedIndex: -1,
     pressedRow: null as HTMLElement | null,
+    pressMoveTrigger: false,
     dragging: false,
     from: -1,
     to: -1,
@@ -169,6 +184,7 @@ export function useDragList(onSubmit: (from: number, to: number) => void) {
       st.to = idx;
       st.scroll0 = (st.scrollEl ?? container).scrollTop;
       st.dragging = true;
+      window.getSelection()?.removeAllRanges();
       document.body.classList.add("dragging-rows");
       for (const r of rows) {
         // 入场动画必须禁用：rowIn 的 delay 绑定 --row-idx，重排后 delay
@@ -203,10 +219,18 @@ export function useDragList(onSubmit: (from: number, to: number) => void) {
         }
         return;
       }
-      // 未到长按时限就大幅移动：判定为点击/滚动，取消拖拽候选
+      // 未到长按时限就大幅移动：
+      // - 启用 dragOnMove 或从抓手按下：直接进入拖拽（按下即拖、零等待）
+      // - 默认列表：判定为普通点击/滚动，取消拖拽候选
       if (st.pressedIndex >= 0 && Math.abs(e.clientY - st.startY) > SLOP_PX) {
-        if (st.holdTimer) clearTimeout(st.holdTimer);
-        st.holdTimer = null;
+        if (st.holdTimer) {
+          clearTimeout(st.holdTimer);
+          st.holdTimer = null;
+        }
+        if (st.pressMoveTrigger) {
+          beginRef.current();
+          return;
+        }
         st.pressedIndex = -1;
         st.pressedRow = null;
       }
@@ -270,10 +294,12 @@ export function useDragList(onSubmit: (from: number, to: number) => void) {
         if (t.closest("button, input, a, textarea, [data-nodrag]")) return;
         st.pressedIndex = index;
         st.pressedRow = e.currentTarget as HTMLElement;
+        st.pressMoveTrigger =
+          dragOnMoveRef.current || Boolean(t.closest("[data-drag-handle]"));
         st.startY = e.clientY;
         st.pointerY = e.clientY;
         if (st.holdTimer) clearTimeout(st.holdTimer);
-        st.holdTimer = setTimeout(() => beginRef.current(), HOLD_MS);
+        st.holdTimer = setTimeout(() => beginRef.current(), holdMsRef.current);
       },
     }),
     []

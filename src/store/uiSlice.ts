@@ -239,7 +239,7 @@ function pullPlayState(set: SetFn, get: GetFn) {
 
 export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => ({
   ready: false,
-  view: "library",
+  view: "liked",
   viewParam: 0,
   detailName: "",
   // 歌手/专辑详情页的音源上下文：从哪个音源的曲目点进来，就把该源结果排在最前
