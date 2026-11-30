@@ -133,14 +133,18 @@ pub fn toplist_tracks(top_id: i64, page: i64) -> Result<Vec<QqSong>, String> {
 }
 
 /// 公开歌单详情（CgiGetDiss 匿名版；与 playlist_tracks 的登录版同源接口，
-/// 公开歌单无需登录）。最多拉 1000 首，防止超大歌单拖慢“随便听听”。
+/// 公开歌单无需登录）。按 total_song_num 分页拉全（单页内含失效条目时
+/// songlist.len() 会小于 100，不能仅靠 got < 100 提前结束）。
 pub fn public_playlist_tracks(disstid: i64) -> Result<QqPublicPlaylist, String> {
     let mut songs = Vec::new();
+    let mut seen_mids = std::collections::HashSet::new();
     let mut name = String::new();
     let mut cover = String::new();
     let mut listen_num = 0i64;
     let mut creator = String::new();
+    let mut total_hint = 0i64;
     let mut begin = 0i64;
+    let mut last_first_mid = String::new();
     loop {
         let payload = serde_json::json!({
             "comm": {"ct": 24, "cv": 0},
@@ -183,21 +187,51 @@ pub fn public_playlist_tracks(disstid: i64) -> Result<QqPublicPlaylist, String> 
                 .unwrap_or("")
                 .to_string();
         }
+        if total_hint <= 0 {
+            total_hint = resp
+                .pointer("/req_1/data/total_song_num")
+                .or_else(|| resp.pointer("/req_1/data/dirinfo/songnum"))
+                .and_then(|v| v.as_i64())
+                .unwrap_or(0);
+        }
         let list = resp
             .pointer("/req_1/data/songlist")
             .and_then(|v| v.as_array())
             .cloned()
             .unwrap_or_default();
         let got = list.len() as i64;
-        for t in &list {
-            if let Some(s) = song_from_diss_json(t) {
-                songs.push(s);
-            }
-        }
-        if got < 100 || begin > 900 {
+        let first_mid = list
+            .first()
+            .and_then(|t| {
+                t.get("mid")
+                    .or_else(|| t.get("songmid"))
+                    .and_then(|v| v.as_str())
+            })
+            .unwrap_or("")
+            .to_string();
+        if !first_mid.is_empty() && first_mid == last_first_mid {
             break;
         }
-        begin += 100;
+        if !first_mid.is_empty() {
+            last_first_mid = first_mid;
+        }
+        for t in &list {
+            if let Some(s) = song_from_diss_json(t) {
+                if seen_mids.insert(s.id.clone()) {
+                    songs.push(s);
+                }
+            }
+        }
+        let next_begin = begin + 100;
+        let has_more_by_total = total_hint > 0 && next_begin < total_hint;
+        if (got == 0 && !has_more_by_total)
+            || (total_hint <= 0 && got < 100)
+            || (total_hint > 0 && next_begin >= total_hint)
+            || next_begin >= 5000
+        {
+            break;
+        }
+        begin = next_begin;
     }
     Ok(QqPublicPlaylist {
         id: disstid,

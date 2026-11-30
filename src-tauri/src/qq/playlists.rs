@@ -182,6 +182,8 @@ pub fn playlist_tracks(
 ) -> Result<Vec<QqSong>, String> {
     let fav_mode = disstid == 201;
     let mut all = Vec::new();
+    let mut seen_mids = std::collections::HashSet::new();
+    let mut total_hint = 0i64;
     let mut begin = 0i64;
     let mut last_first_mid = String::new();
     loop {
@@ -233,20 +235,19 @@ pub fn playlist_tracks(
                 format!("获取歌单详情失败（code {code}）")
             });
         }
+        if total_hint <= 0 {
+            total_hint = resp
+                .pointer("/req_1/data/total_song_num")
+                .or_else(|| resp.pointer("/req_1/data/dirinfo/songnum"))
+                .and_then(|v| v.as_i64())
+                .unwrap_or(0);
+        }
         let list = resp
             .pointer("/req_1/data/songlist")
             .and_then(|v| v.as_array())
             .cloned()
             .unwrap_or_default();
         let got = list.len() as i64;
-        for t in &list {
-            if let Some(s) = song_from_diss_json(t) {
-                all.push(s);
-            }
-        }
-        if got < 100 || begin > 10000 {
-            break;
-        }
         // 防呆：接口在某个深度开始重复返回同一页（不再前进）时立即停，
         // 避免把同一批歌重复写入导入结果
         let first_mid = list
@@ -261,8 +262,26 @@ pub fn playlist_tracks(
         if !first_mid.is_empty() && first_mid == last_first_mid {
             break;
         }
-        last_first_mid = first_mid;
-        begin += 100;
+        if !first_mid.is_empty() {
+            last_first_mid = first_mid;
+        }
+        for t in &list {
+            if let Some(s) = song_from_diss_json(t) {
+                if seen_mids.insert(s.id.clone()) {
+                    all.push(s);
+                }
+            }
+        }
+        let next_begin = begin + 100;
+        let has_more_by_total = total_hint > 0 && next_begin < total_hint;
+        if (got == 0 && !has_more_by_total)
+            || (total_hint <= 0 && got < 100)
+            || (total_hint > 0 && next_begin >= total_hint)
+            || next_begin > 10000
+        {
+            break;
+        }
+        begin = next_begin;
     }
     Ok(all)
 }

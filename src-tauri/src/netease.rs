@@ -199,6 +199,24 @@ pub struct NetSearchResult {
     pub songs: Vec<NetSong>,
 }
 
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct NetPlaylistItem {
+    pub id: i64,
+    pub name: String,
+    pub cover: String,
+    pub track_count: i64,
+    pub play_count: i64,
+    pub creator: String,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct NetPlaylistSearchResult {
+    pub total: i64,
+    pub playlists: Vec<NetPlaylistItem>,
+}
+
 #[allow(dead_code)]
 impl NetSong {
     pub fn artist_str(&self) -> String {
@@ -356,6 +374,141 @@ fn enrich_covers(songs: &mut [NetSong], music_u: Option<&str>) {
             }
         }
     }
+}
+
+/// 搜索歌单（weapi/search/get type=1000，匿名可用）
+pub fn search_playlists(
+    keyword: &str,
+    limit: i64,
+    offset: i64,
+    music_u: Option<&str>,
+) -> Result<NetPlaylistSearchResult, String> {
+    let keyword = keyword.trim();
+    if keyword.is_empty() {
+        return Ok(NetPlaylistSearchResult {
+            total: 0,
+            playlists: vec![],
+        });
+    }
+    let payload = serde_json::json!({
+        "s": keyword, "type": 1000, "offset": offset,
+        "limit": limit, "total": true
+    })
+    .to_string();
+
+    let resp = weapi_post("/weapi/search/get", &payload, music_u)?;
+    let code = resp.get("code").and_then(|c| c.as_i64()).unwrap_or(0);
+    if code != 200 {
+        return Err(if crate::i18n::is_en() {
+            format!("NetEase playlist search failed (code {code})")
+        } else {
+            format!("网易云歌单搜索失败（code {code}）")
+        });
+    }
+    let arr = resp
+        .pointer("/result/playlists")
+        .and_then(|s| s.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let total = resp
+        .pointer("/result/playlistCount")
+        .and_then(|c| c.as_i64())
+        .unwrap_or(arr.len() as i64);
+    let playlists = arr
+        .into_iter()
+        .filter_map(|p| {
+            let id = p.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+            let name = p
+                .get("name")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            if id <= 0 || name.is_empty() {
+                return None;
+            }
+            Some(NetPlaylistItem {
+                id,
+                name,
+                cover: p
+                    .get("coverImgUrl")
+                    .or_else(|| p.get("picUrl"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string(),
+                track_count: p.get("trackCount").and_then(|v| v.as_i64()).unwrap_or(0),
+                play_count: p.get("playCount").and_then(|v| v.as_f64()).unwrap_or(0.0) as i64,
+                creator: p
+                    .pointer("/creator/nickname")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string(),
+            })
+        })
+        .collect();
+    Ok(NetPlaylistSearchResult { total, playlists })
+}
+
+/// 从 URL 中提取网易云歌单 ID（支持 ?id=xxx 与 /playlist/123456）
+fn extract_playlist_id_from_url(url: &str) -> Option<i64> {
+    let re_param = regex::Regex::new(r"(?i)(?:music\.163\.com|y\.music\.163\.com)[^\s]*?[?&#]id=(\d{4,})").ok()?;
+    if let Some(cap) = re_param.captures(url) {
+        return cap.get(1)?.as_str().parse::<i64>().ok().filter(|&id| id > 0);
+    }
+    let re_path = regex::Regex::new(r"(?i)(?:music\.163\.com|y\.music\.163\.com)(?:/m|/#)?/playlist/(\d{4,})").ok()?;
+    if let Some(cap) = re_path.captures(url) {
+        return cap.get(1)?.as_str().parse::<i64>().ok().filter(|&id| id > 0);
+    }
+    None
+}
+
+/// 解析网易云歌单分享链接/短链/显式前缀（163cn.tv 短链会跟随重定向）
+pub fn resolve_playlist_id(input: &str) -> Result<Option<i64>, String> {
+    let s = input.trim();
+    if s.is_empty() {
+        return Ok(None);
+    }
+    if let Some(id) = extract_playlist_id_from_url(s) {
+        return Ok(Some(id));
+    }
+    // 分享文案里的 163cn.tv 短链（仅短链才发网络请求解析落地 URL，支持缺省协议头）
+    if let Ok(re_short) = regex::Regex::new(r"(?i)(?:https?://)?163cn\.tv/[A-Za-z0-9_-]+") {
+        if let Some(m) = re_short.find(s) {
+            let raw = m.as_str();
+            let short_url = if raw.to_ascii_lowercase().starts_with("http") {
+                raw.to_string()
+            } else {
+                format!("https://{raw}")
+            };
+            let agent = ureq::AgentBuilder::new().redirects(5).build();
+            let resp = agent
+                .get(&short_url)
+                .set("User-Agent", UA)
+                .timeout(TIMEOUT)
+                .call()
+                .map_err(|e| {
+                    format!(
+                        "{}: {e}",
+                        crate::i18n::pick("网易云短链解析失败", "Failed to resolve NetEase short link")
+                    )
+                })?;
+            let final_url = resp.get_url().to_string();
+            if let Some(id) = extract_playlist_id_from_url(&final_url) {
+                return Ok(Some(id));
+            }
+            if let Ok(body) = resp.into_string() {
+                if let Some(id) = extract_playlist_id_from_url(&body) {
+                    return Ok(Some(id));
+                }
+            }
+            return Err(crate::i18n::pick(
+                "未在该网易云链接中找到歌单 ID",
+                "No playlist ID found in this NetEase link",
+            )
+            .to_string());
+        }
+    }
+    Ok(None)
 }
 
 /// 按音质请求播放直链（weapi v1），按 level 取流并逐级回退。
@@ -756,11 +909,8 @@ pub fn playlist_tracks_cached(pid: i64, music_u: &str) -> Result<Vec<NetSong>, S
     Ok(songs)
 }
 
-/// 获取歌单内的全部歌曲（明文 API v6，字段与搜索一致）。
-/// v6 详情的 tracks 数组最多只给 1000 条，超出部分（常见于“我喜欢的音乐”
-/// 这类大歌单）按 trackIds 用 v3 song/detail 分批补全，最终严格按
-/// trackIds 顺序输出。
-pub fn playlist_tracks(pid: i64, music_u: &str) -> Result<Vec<NetSong>, String> {
+/// 获取歌单完整详情与全部歌曲（明文 API v6 + v3/song/detail 补全超千首曲目）。
+fn playlist_detail_inner(pid: i64, music_u: &str) -> Result<NetRandomPlaylist, String> {
     let url = format!("https://music.163.com/api/v6/playlist/detail?id={pid}&n=1000&csrf_token=");
     let resp = ureq::get(&url)
         .set("Cookie", &cookie_header(Some(music_u)))
@@ -787,6 +937,27 @@ pub fn playlist_tracks(pid: i64, music_u: &str) -> Result<Vec<NetSong>, String> 
             format!("获取歌单详情失败（code {code}）")
         });
     }
+    let pl = v.pointer("/playlist");
+    let name = pl
+        .and_then(|p| p.get("name"))
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .to_string();
+    let cover = pl
+        .and_then(|p| p.get("coverImgUrl").or_else(|| p.get("picUrl")))
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .to_string();
+    let play_count = pl
+        .and_then(|p| p.get("playCount"))
+        .and_then(|x| x.as_f64())
+        .unwrap_or(0.0) as i64;
+    let creator = pl
+        .and_then(|p| p.pointer("/creator/nickname"))
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .to_string();
+
     let parse_song = |t: &serde_json::Value| -> Option<NetSong> {
         serde_json::from_value::<NetSong>(t.clone()).ok()
     };
@@ -818,7 +989,14 @@ pub fn playlist_tracks(pid: i64, music_u: &str) -> Result<Vec<NetSong>, String> 
                 }
             }
         }
-        return Ok(out);
+        return Ok(NetRandomPlaylist {
+            id: pid,
+            name,
+            cover,
+            play_count,
+            creator,
+            songs: out,
+        });
     }
     // 缺失的详情分批补全（单批 200 个 id，URL/负载都不会过长；
     // 失败只记日志，已有的部分照常导入）
@@ -872,7 +1050,24 @@ pub fn playlist_tracks(pid: i64, music_u: &str) -> Result<Vec<NetSong>, String> 
             ids.len()
         );
     }
-    Ok(out)
+    Ok(NetRandomPlaylist {
+        id: pid,
+        name,
+        cover,
+        play_count,
+        creator,
+        songs: out,
+    })
+}
+
+/// 获取公开/用户歌单完整详情（含歌单信息与曲目）
+pub fn playlist_detail(pid: i64, music_u: &str) -> Result<NetRandomPlaylist, String> {
+    playlist_detail_inner(pid, music_u)
+}
+
+/// 获取歌单内的全部歌曲（明文 API v6，字段与搜索一致）。
+pub fn playlist_tracks(pid: i64, music_u: &str) -> Result<Vec<NetSong>, String> {
+    Ok(playlist_detail_inner(pid, music_u)?.songs)
 }
 
 /// 创建扫码登录二维码，返回 (unikey, qr_png_base64)
@@ -1559,4 +1754,48 @@ fn test_yrc_word_alignment() {
         );
     }
     println!("✓ yrc 对齐校验通过（{checked} 行逐字）");
+}
+
+#[cfg(test)]
+mod playlist_search_tests {
+    use super::*;
+
+    #[test]
+    fn extract_playlist_id_supports_share_text_and_paths() {
+        assert_eq!(
+            resolve_playlist_id("https://music.163.com/#/playlist?id=3778678").unwrap(),
+            Some(3778678)
+        );
+        assert_eq!(
+            resolve_playlist_id(
+                "分享歌单《周杰伦精选》: https://music.163.com/playlist/25072823/12345/?userid=99"
+            )
+            .unwrap(),
+            Some(25072823)
+        );
+        assert_eq!(
+            resolve_playlist_id("https://y.music.163.com/m/playlist?app_version=8.9&id=19723756")
+                .unwrap(),
+            Some(19723756)
+        );
+        assert_eq!(resolve_playlist_id("周杰伦 经典老歌").unwrap(), None);
+    }
+
+    #[test]
+    fn live_search_playlists_and_detail() {
+        let res = search_playlists("周杰伦", 10, 0, None).expect("netease search_playlists failed");
+        assert!(!res.playlists.is_empty(), "expected non-empty netease playlists");
+        let first = &res.playlists[0];
+        let detail = playlist_detail(first.id, "").expect("netease playlist_detail failed");
+        assert!(!detail.name.is_empty());
+        assert!(!detail.songs.is_empty(), "expected songs in playlist {}", first.id);
+
+        // 验证 >100 首大歌单也能通过 trackIds 分批补全拿齐（不会只拿前 10/99 首）
+        let big = playlist_detail(13805163302, "").expect("netease big playlist_detail failed");
+        assert!(
+            big.songs.len() > 150,
+            "expected >150 songs for big netease playlist, got {}",
+            big.songs.len()
+        );
+    }
 }

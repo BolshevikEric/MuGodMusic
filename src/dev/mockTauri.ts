@@ -145,6 +145,11 @@ export function installMockTauri() {
           return { devices: [{ name: "Speakers (Mock)", isDefault: true }], current: "Speakers (Mock)", preference: null };
         case "taskbar_lyrics_list_displays":
           return [{ id: "MONITOR-1", name: "Display 1", primary: true, has_taskbar: true }];
+        case "netease_search_playlists":
+        case "qq_search_playlists":
+          return { total: 0, playlists: [] };
+        case "resolve_online_playlist_link":
+          return null;
         case "get_lyrics":
           return {
             synced: false,

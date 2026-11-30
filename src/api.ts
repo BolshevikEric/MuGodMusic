@@ -151,6 +151,13 @@ export const api = {
       keyword,
       offset,
     }),
+  neteaseSearchPlaylists: (keyword: string, offset: number) =>
+    invoke<{ total: number; playlists: import("./types").NetPlaylistItem[] }>(
+      "netease_search_playlists",
+      { keyword, offset },
+    ),
+  neteasePlaylistDetail: (pid: number) =>
+    invoke<import("./types").NetRandomPlaylist>("netease_playlist_detail", { pid }),
   neteasePlay: (track: {
     id: number;
     title: string;
@@ -166,6 +173,18 @@ export const api = {
   neteaseLyric: (id: number) => invoke<LyricsPayload>("netease_lyric", { id }),
   qqSearch: (keyword: string, page: number) =>
     invoke<{ songs: QqSong[] }>("qq_search", { keyword, page }),
+  qqSearchPlaylists: (keyword: string, page: number) =>
+    invoke<{ total: number; playlists: import("./types").QqPlaylistItem[] }>(
+      "qq_search_playlists",
+      { keyword, page },
+    ),
+  qqPlaylistDetail: (disstid: number) =>
+    invoke<import("./types").QqRandomPlaylist>("qq_playlist_detail", { disstid }),
+  resolveOnlinePlaylistLink: (input: string) =>
+    invoke<import("./types").ResolvedOnlinePlaylist | null>(
+      "resolve_online_playlist_link",
+      { input },
+    ),
   qqPlay: (track: {
     songmid: string;
     title: string;

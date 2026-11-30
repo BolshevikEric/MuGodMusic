@@ -288,6 +288,31 @@ export interface NetRandomPlaylist {
   songs: NeteaseTrack[];
 }
 
+export type OnlineSearchType = "track" | "playlist";
+
+export interface NetPlaylistItem {
+  id: number;
+  name: string;
+  cover: string;
+  trackCount: number;
+  playCount: number;
+  creator: string;
+}
+
+export interface QqPlaylistItem {
+  id: number;
+  name: string;
+  cover: string;
+  songCount: number;
+  listenNum: number;
+  creator: string;
+}
+
+export interface ResolvedOnlinePlaylist {
+  source: "netease" | "qq";
+  id: number;
+}
+
 export interface PlayState extends TrackInfo {
   playing: boolean;
   /** 后端“开播代次”（每次换曲 +1），用于区分开播与暂停/恢复 */
@@ -330,8 +355,8 @@ export type ViewName =
 /** 在线曲库"推荐视图"状态（随便听听/榜单/每日推荐/私人FM），按源存放：
  *  存在 store 里保证跳转歌手/专辑页再返回时能还原当时的推荐列表 */
 export interface OnlineRecState {
-  /** 来源：换一批按钮按来源刷新 */
-  origin: "random" | "top" | "daily" | "fm";
+  /** 来源：换一批按钮按来源刷新；playlist 表示从歌单搜索/链接打开的歌单详情 */
+  origin: "random" | "top" | "daily" | "fm" | "playlist";
   title: string;
   cover: string;
   subtitle: string;
@@ -354,12 +379,20 @@ export type OnlineSource = "netease" | "qq" | "kugou";
 export interface OnlineNavSnapshot {
   rec: OnlineRecState | null;
   kw: string;
+  searchType?: OnlineSearchType;
   neteaseResults: NeteaseTrack[];
   neteaseTotal: number;
   neteaseSearched: boolean;
+  neteasePlaylists?: NetPlaylistItem[];
+  neteasePlaylistTotal?: number;
+  neteasePlaylistSearched?: boolean;
   qqResults: QqSong[];
   qqSearched: boolean;
   qqPage: number;
+  qqPlaylists?: QqPlaylistItem[];
+  qqPlaylistSearched?: boolean;
+  qqPlaylistPage?: number;
+  qqPlaylistHasMore?: boolean;
   kugouResults: KgSong[];
   kugouSearched: boolean;
   kugouPage: number;

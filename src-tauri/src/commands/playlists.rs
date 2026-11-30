@@ -578,3 +578,63 @@ pub async fn reorder_playlist(
     db::reorder_playlist(&conn, playlist_id, &rowids);
     Ok(())
 }
+
+#[derive(serde::Serialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ResolvedOnlinePlaylist {
+    pub source: String,
+    pub id: i64,
+}
+
+fn parse_explicit_playlist_prefix(input: &str) -> Option<ResolvedOnlinePlaylist> {
+    let lower = input.trim().to_ascii_lowercase();
+    for (prefix, source) in [
+        ("netease:", "netease"),
+        ("wy:", "netease"),
+        ("qq:", "qq"),
+        ("tx:", "qq"),
+    ] {
+        if let Some(rest) = lower.strip_prefix(prefix) {
+            if let Ok(id) = rest.trim().parse::<i64>() {
+                if id > 0 {
+                    return Some(ResolvedOnlinePlaylist {
+                        source: source.to_string(),
+                        id,
+                    });
+                }
+            }
+        }
+    }
+    None
+}
+
+/// 识别输入的网易云 / QQ 音乐歌单分享链接（含 163cn.tv / c6.y.qq.com 短链）或显式源前缀 ID。
+/// 普通搜索词不会触发任何网络请求，直接返回 Ok(None)。
+#[tauri::command]
+pub async fn resolve_online_playlist_link(
+    input: String,
+) -> Result<Option<ResolvedOnlinePlaylist>, String> {
+    let trimmed = input.trim().to_string();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if let Some(hit) = parse_explicit_playlist_prefix(&trimmed) {
+        return Ok(Some(hit));
+    }
+    super::blocking(move || {
+        if let Some(id) = crate::netease::resolve_playlist_id(&trimmed)? {
+            return Ok(Some(ResolvedOnlinePlaylist {
+                source: "netease".to_string(),
+                id,
+            }));
+        }
+        if let Some(id) = crate::qq::resolve_playlist_id(&trimmed)? {
+            return Ok(Some(ResolvedOnlinePlaylist {
+                source: "qq".to_string(),
+                id,
+            }));
+        }
+        Ok(None)
+    })
+    .await
+}

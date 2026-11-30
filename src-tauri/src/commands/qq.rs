@@ -281,6 +281,20 @@ pub async fn qq_search(keyword: String, page: Option<i64>) -> Result<serde_json:
 }
 
 #[tauri::command]
+pub async fn qq_search_playlists(
+    keyword: String,
+    page: Option<i64>,
+) -> Result<crate::qq::QqPlaylistSearchResult, String> {
+    let page = page.unwrap_or(1).max(1);
+    super::blocking(move || crate::qq::search_playlists(&keyword, 30, page)).await
+}
+
+#[tauri::command]
+pub async fn qq_playlist_detail(disstid: i64) -> Result<crate::qq::QqPublicPlaylist, String> {
+    super::blocking(move || crate::qq::public_playlist_tracks(disstid)).await
+}
+
+#[tauri::command]
 pub async fn qq_play(app: AppHandle, track: QqPlayReq) -> Result<(), String> {
     let task_app = app.clone();
     super::blocking(move || qq_play_task(&task_app, track)).await
@@ -590,14 +604,18 @@ fn qq_import_playlist_task(
         let conn = state.db.lock();
         db::get_setting(&conn, "qq_encrypt_uin").unwrap_or_default()
     };
-    let songs = qq_with_auto_refresh(app, |musicid, musickey| {
-        crate::qq::playlist_tracks(
-            remote_pid,
-            musicid,
-            musickey,
-            &crate::qq::encrypt_uin_of(musicid, &stored_euin),
-        )
-    })?;
+    let songs = match qq_credential_fresh(app) {
+        Ok(_) => qq_with_auto_refresh(app, |musicid, musickey| {
+            crate::qq::playlist_tracks(
+                remote_pid,
+                musicid,
+                musickey,
+                &crate::qq::encrypt_uin_of(musicid, &stored_euin),
+            )
+        })?,
+        // 未登录时公开歌单仍可通过匿名 CgiGetDiss 导入
+        Err(_) => crate::qq::public_playlist_tracks(remote_pid)?.songs,
+    };
     let rows: Vec<super::playlists::OnlineTrackRow> = songs
         .iter()
         .map(|t| super::playlists::OnlineTrackRow {

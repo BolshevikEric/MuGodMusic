@@ -15,6 +15,10 @@ type Fields = Pick<
   | "neteaseTotal"
   | "neteaseSearching"
   | "neteaseSearched"
+  | "neteasePlaylists"
+  | "neteasePlaylistTotal"
+  | "neteasePlaylistSearching"
+  | "neteasePlaylistSearched"
   | "neteaseLoggedIn"
   | "neteaseNickname"
   | "neteaseCache"
@@ -24,6 +28,11 @@ type Fields = Pick<
   | "qqSearched"
   | "qqPage"
   | "qqHasMore"
+  | "qqPlaylists"
+  | "qqPlaylistSearching"
+  | "qqPlaylistSearched"
+  | "qqPlaylistPage"
+  | "qqPlaylistHasMore"
   | "qqLoggedIn"
   | "qqNickname"
   | "qqCache"
@@ -57,12 +66,14 @@ type Fields = Pick<
   | "biliFavFolders"
   | "biliVideoInfo"
   | "neteaseSearch"
+  | "neteaseSearchPlaylists"
   | "neteaseRefreshStatus"
   | "neteaseSetLogin"
   | "neteaseSyncLikes"
   | "neteaseToggleLike"
   | "neteaseLogout"
   | "qqSearch"
+  | "qqSearchPlaylists"
   | "qqRefreshStatus"
   | "qqSetLogin"
   | "qqLogout"
@@ -87,15 +98,21 @@ type Fields = Pick<
   | "importAllPlaylists"
 >;
 
-/** 搜索请求代次（按源）：新请求使同源在途旧响应作废，防止旧响应后到覆盖新结果 */
-const searchGen: Record<"netease" | "qq" | "kugou", number> = {
+/** 搜索请求代次（按源及类型）：新请求使同通道在途旧响应作废，防止旧响应后到覆盖新结果 */
+const searchGen: Record<
+  "netease" | "qq" | "kugou" | "neteasePlaylist" | "qqPlaylist",
+  number
+> = {
   netease: 0,
   qq: 0,
   kugou: 0,
+  neteasePlaylist: 0,
+  qqPlaylist: 0,
 };
 /** 网易云搜索已请求条数（去重后 results.length 会小于服务端已消费数，
  *  直接用 length 当 offset 会基准漂移、反复拉同一批重复条目） */
 let neteaseReqCount = 0;
+let neteasePlaylistReqCount = 0;
 
 /** 分页追加按 id 去重：服务端结果集在两次请求间变动会返回重叠条目 */
 function dedupeAppend<T extends { id: string | number }>(old: T[], add: T[]): T[] {
@@ -104,11 +121,16 @@ function dedupeAppend<T extends { id: string | number }>(old: T[], add: T[]): T[
   return fresh.length ? [...old, ...fresh] : old;
 }
 
-/** 加载更多进行中标记（按源隔离：三源共享一把锁会让别源的 append 互相误清/重入） */
-const loadMoreBusy: Record<"netease" | "qq" | "kugou", boolean> = {
+/** 加载更多进行中标记（按通道隔离） */
+const loadMoreBusy: Record<
+  "netease" | "qq" | "kugou" | "neteasePlaylist" | "qqPlaylist",
+  boolean
+> = {
   netease: false,
   qq: false,
   kugou: false,
+  neteasePlaylist: false,
+  qqPlaylist: false,
 };
 /** 下载串行队列：download://progress 是单通道事件、download 是单槽状态，
  *  并发下载会互抢进度条，且同名文件并发写会损坏——排成队依次执行。
@@ -161,6 +183,10 @@ export const createOnlineSlice: StateCreator<Store, [], [], Fields> = (set, get)
   neteaseTotal: 0,
   neteaseSearching: false,
   neteaseSearched: false,
+  neteasePlaylists: [],
+  neteasePlaylistTotal: 0,
+  neteasePlaylistSearching: false,
+  neteasePlaylistSearched: false,
   neteaseLoggedIn: false,
   neteaseNickname: "",
   neteaseCache: {},
@@ -170,6 +196,11 @@ export const createOnlineSlice: StateCreator<Store, [], [], Fields> = (set, get)
   qqSearched: false,
   qqPage: 1,
   qqHasMore: false,
+  qqPlaylists: [],
+  qqPlaylistSearching: false,
+  qqPlaylistSearched: false,
+  qqPlaylistPage: 1,
+  qqPlaylistHasMore: false,
   qqLoggedIn: false,
   qqNickname: "",
   qqCache: {},
@@ -437,6 +468,51 @@ export const createOnlineSlice: StateCreator<Store, [], [], Fields> = (set, get)
       }
     } finally {
       if (append && gen === searchGen.qq) loadMoreBusy.qq = false;
+    }
+  },
+
+  async qqSearchPlaylists(kw, append = false) {
+    const keyword = kw.trim();
+    if (!keyword) return;
+    if (append) {
+      if (loadMoreBusy.qqPlaylist) return;
+      loadMoreBusy.qqPlaylist = true;
+    } else {
+      loadMoreBusy.qqPlaylist = false;
+    }
+    const gen = ++searchGen.qqPlaylist;
+    set(
+      append
+        ? { qqPlaylistSearching: true }
+        : {
+            qqPlaylistSearching: true,
+            qqPlaylistSearched: true,
+            qqPlaylists: [],
+            qqPlaylistPage: 1,
+            qqPlaylistHasMore: false,
+          }
+    );
+    try {
+      const page = append ? get().qqPlaylistPage + 1 : 1;
+      const r = await api.qqSearchPlaylists(keyword, page);
+      if (gen !== searchGen.qqPlaylist) return;
+      set((s) => {
+        const nextList = append ? dedupeAppend(s.qqPlaylists, r.playlists) : r.playlists;
+        return {
+          qqPlaylists: nextList,
+          qqPlaylistSearching: false,
+          qqPlaylistPage: page,
+          qqPlaylistHasMore:
+            r.playlists.length >= 30 || (r.total > 0 && nextList.length < r.total),
+        };
+      });
+    } catch (e) {
+      if (gen === searchGen.qqPlaylist) {
+        set({ qqPlaylistSearching: false });
+        get().toast(String(e), "error");
+      }
+    } finally {
+      if (append && gen === searchGen.qqPlaylist) loadMoreBusy.qqPlaylist = false;
     }
   },
 
@@ -804,6 +880,47 @@ export const createOnlineSlice: StateCreator<Store, [], [], Fields> = (set, get)
       }
     } finally {
       if (append && gen === searchGen.netease) loadMoreBusy.netease = false;
+    }
+  },
+
+  async neteaseSearchPlaylists(kw, append = false) {
+    const keyword = kw.trim();
+    if (!keyword) return;
+    if (append) {
+      if (loadMoreBusy.neteasePlaylist) return;
+      loadMoreBusy.neteasePlaylist = true;
+    } else {
+      loadMoreBusy.neteasePlaylist = false;
+    }
+    const gen = ++searchGen.neteasePlaylist;
+    set(
+      append
+        ? { neteasePlaylistSearching: true }
+        : {
+            neteasePlaylistSearching: true,
+            neteasePlaylistSearched: true,
+            neteasePlaylists: [],
+            neteasePlaylistTotal: 0,
+          }
+    );
+    if (!append) neteasePlaylistReqCount = 0;
+    try {
+      const offset = append ? neteasePlaylistReqCount : 0;
+      const r = await api.neteaseSearchPlaylists(keyword, offset);
+      if (gen !== searchGen.neteasePlaylist) return;
+      set((s) => ({
+        neteasePlaylists: append ? dedupeAppend(s.neteasePlaylists, r.playlists) : r.playlists,
+        neteasePlaylistTotal: r.total,
+        neteasePlaylistSearching: false,
+      }));
+      neteasePlaylistReqCount += r.playlists.length;
+    } catch (e) {
+      if (gen === searchGen.neteasePlaylist) {
+        set({ neteasePlaylistSearching: false });
+        get().toast(String(e), "error");
+      }
+    } finally {
+      if (append && gen === searchGen.neteasePlaylist) loadMoreBusy.neteasePlaylist = false;
     }
   },
 

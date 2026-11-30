@@ -12,7 +12,9 @@ import type {
   Folder,
   LyricsPayload,
   NeteaseTrack,
+  NetPlaylistItem,
   QqSong,
+  QqPlaylistItem,
   KgSong,
   Playlist,
   QueueItem,
@@ -81,6 +83,10 @@ export interface Store {
   neteaseTotal: number;
   neteaseSearching: boolean;
   neteaseSearched: boolean;
+  neteasePlaylists: NetPlaylistItem[];
+  neteasePlaylistTotal: number;
+  neteasePlaylistSearching: boolean;
+  neteasePlaylistSearched: boolean;
   neteaseLoggedIn: boolean;
   neteaseNickname: string;
   neteaseCache: Record<number, NeteaseTrack>;
@@ -91,6 +97,11 @@ export interface Store {
   /** 搜索分页页码（QQ 按页码翻页，不按结果数推算） */
   qqPage: number;
   qqHasMore: boolean;
+  qqPlaylists: QqPlaylistItem[];
+  qqPlaylistSearching: boolean;
+  qqPlaylistSearched: boolean;
+  qqPlaylistPage: number;
+  qqPlaylistHasMore: boolean;
   qqLoggedIn: boolean;
   qqNickname: string;
   qqCache: Record<string, QqSong>;
@@ -375,6 +386,7 @@ export interface Store {
   clearCache(): Promise<void>;
 
   neteaseSearch(kw: string, append?: boolean): Promise<void>;
+  neteaseSearchPlaylists(kw: string, append?: boolean): Promise<void>;
   neteaseRefreshStatus(): Promise<void>;
   neteaseSetLogin(loggedIn: boolean, nickname: string): void;
   neteaseSyncLikes(): Promise<void>;
@@ -382,6 +394,7 @@ export interface Store {
   neteaseLogout(): Promise<void>;
 
   qqSearch(kw: string, append?: boolean): Promise<void>;
+  qqSearchPlaylists(kw: string, append?: boolean): Promise<void>;
   kugouSearch(kw: string, append?: boolean): Promise<void>;
   kugouRefreshStatus(): Promise<void>;
   kugouSetLogin(loggedIn: boolean, nickname: string): void;

@@ -43,6 +43,29 @@ pub async fn netease_search(
 }
 
 #[tauri::command]
+pub async fn netease_search_playlists(
+    state: State<'_, AppState>,
+    keyword: String,
+    offset: Option<i64>,
+) -> Result<crate::netease::NetPlaylistSearchResult, String> {
+    let music_u = netease_cookie(&state);
+    let offset = offset.unwrap_or(0).clamp(0, 100_000);
+    super::blocking(move || {
+        crate::netease::search_playlists(&keyword, 30, offset, music_u.as_deref())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn netease_playlist_detail(
+    state: State<'_, AppState>,
+    pid: i64,
+) -> Result<crate::netease::NetRandomPlaylist, String> {
+    let music_u = netease_cookie(&state).unwrap_or_default();
+    super::blocking(move || crate::netease::playlist_detail(pid, &music_u)).await
+}
+
+#[tauri::command]
 pub async fn netease_play(app: AppHandle, track: NeteasePlayReq) -> Result<(), String> {
     let task_app = app.clone();
     super::blocking(move || netease_play_task(&task_app, track)).await
@@ -395,9 +418,6 @@ fn netease_import_playlist_task(
 ) -> Result<(i64, i64), String> {
     let state = app.state::<AppState>();
     let music_u = crate::credentials::get("netease_music_u").unwrap_or_default();
-    if music_u.is_empty() {
-        return Err(crate::i18n::pick("未登录网易云账号", "Not signed in to NetEase Cloud").into());
-    }
     let songs = crate::netease::playlist_tracks(remote_pid, &music_u)?;
     let rows: Vec<super::playlists::OnlineTrackRow> = songs
         .iter()
