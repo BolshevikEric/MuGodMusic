@@ -102,6 +102,11 @@ fn main() {
         }
     }
     tauri::Builder::default()
+        // 单实例拦截必须尽早注册：重复启动（例如从固定到任务栏的图标再次打开）
+        // 时直接唤醒已有实例并退出新进程，避免多开与托盘重复
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            webview_suspend::show_main(app);
+        }))
         .plugin(tauri_plugin_dialog::init())
         .on_window_event(|window, event| {
             // 主窗口点关闭：按用户设置决定隐藏到托盘（默认）或退出应用。

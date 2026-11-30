@@ -8,10 +8,16 @@ use tauri::{AppHandle, Emitter, Manager};
 use crate::AppState;
 
 pub(crate) fn show_main(app: &AppHandle) {
-    let was_suspended = app
-        .state::<AppState>()
-        .webview_suspended
-        .load(Ordering::SeqCst);
+    let Some(st) = app.try_state::<AppState>() else {
+        // 应用尚在 setup 初始化中，已有主窗口时尽量兜底显示并聚焦
+        if let Some(w) = app.get_webview_window("main") {
+            let _ = w.unminimize();
+            let _ = w.show();
+            let _ = w.set_focus();
+        }
+        return;
+    };
+    let was_suspended = st.webview_suspended.load(Ordering::SeqCst);
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.unminimize();
         if !was_suspended {
@@ -29,6 +35,7 @@ pub(crate) fn show_main(app: &AppHandle) {
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(500));
             if let Some(w) = app2.get_webview_window("main") {
+                let _ = w.unminimize();
                 let _ = w.show();
                 let _ = w.set_focus();
             }
