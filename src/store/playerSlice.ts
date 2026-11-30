@@ -938,6 +938,7 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
   setSpeed(v) {
     set({ speed: v });
     api.setSpeed(v).catch(() => {});
+    pushDesktopLyrics(get());
   },
 
   setRepeat(m) {

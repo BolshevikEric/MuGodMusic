@@ -126,6 +126,8 @@ export function installMockTauri() {
           return nowPlaying;
         case "get_scan_state":
           return { active: false, done: 0, total: 0 };
+        case "desktop_lyrics_open":
+        case "desktop_lyrics_is_locked":
         case "desktop_lyrics_is_open":
           return false;
         case "liked_online_list":

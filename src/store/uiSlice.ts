@@ -18,6 +18,12 @@ import {
   saveDesktopLyricsColors,
   type DesktopLyricsColors,
 } from "../theme";
+import {
+  DEFAULT_DLYRICS_CONFIG,
+  loadDesktopLyricsConfig,
+  normalizeDlyricsConfig,
+  saveDesktopLyricsConfig,
+} from "../dlyricsConfig";
 import { applySkin, loadSkin, saveSkin } from "../skins";
 import { loadFxPref, saveFxPref } from "../fx";
 import { detectSystemLang, normalizeLanguagePref, setLanguagePref, tr } from "../i18n";
@@ -31,6 +37,8 @@ import { pushDesktopLyrics, resetDesktopLyricsFrame } from "./util";
 
 type SetFn = (partial: Partial<Store> | ((s: Store) => Partial<Store>)) => void;
 type GetFn = () => Store;
+
+const DLYRICS_OPEN_KEY = "rustmusic.dlyrics.open";
 
 type Fields = Pick<
   Store,
@@ -60,6 +68,7 @@ type Fields = Pick<
   | "desktopLyricsOn"
   | "desktopLyricsLock"
   | "dlyricsColors"
+  | "dlyricsConfig"
   | "menubarLyricsOn"
   | "setMenubarLyrics"
   | "taskbarLyricsOn"
@@ -96,6 +105,9 @@ type Fields = Pick<
   | "closeDesktopLyrics"
   | "unlockDesktopLyrics"
   | "setDlyricsColors"
+  | "setDlyricsConfig"
+  | "resetDlyricsConfig"
+  | "resetDlyricsGeom"
   | "setSourcesResult"
   | "setSourcesTab"
 >;
@@ -254,6 +266,7 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => 
   menubarLyricsOn: false,
   taskbarLyricsOn: false,
   dlyricsColors: loadDesktopLyricsColors(),
+  dlyricsConfig: loadDesktopLyricsConfig(),
   lyricsShowTrans:
     ((): boolean => {
       try {
@@ -468,14 +481,25 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => 
 
     // 歌词窗口自己的 ✕ 关闭 / 锁定切换：同步主窗口“词”按钮状态
     unbinds.push(
-      await listenEvent("dlyrics://closed", () =>
-        set({ desktopLyricsOn: false, desktopLyricsLock: false })
-      )
+      await listenEvent("dlyrics://closed", () => {
+        try {
+          localStorage.setItem(DLYRICS_OPEN_KEY, "0");
+        } catch {}
+        set({ desktopLyricsOn: false, desktopLyricsLock: false });
+      })
     );
     unbinds.push(
       await listenEvent<{ locked: boolean }>("dlyrics://lock", (p) =>
         set({ desktopLyricsLock: p.locked })
       )
+    );
+    unbinds.push(
+      await listenEvent("app://open-dlyrics-settings", () => {
+        set({ view: "settings", nowPlayingOpen: false, fullscreen: false, miniPlayer: false });
+        setTimeout(() => {
+          window.dispatchEvent(new CustomEvent("rm:focus-dlyrics-settings"));
+        }, 60);
+      })
     );
 
     // QQ 音乐登录态在后台续期仍被服务端判定彻底失效（如修改密码/授权吊销）时，
@@ -642,6 +666,12 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => 
       get().refreshRecentOnline();
       get().loadManualOrder("library");
       get().loadManualOrder("liked");
+      // 恢复桌面歌词开启与锁定状态（已挂载 dlyrics://ready 与 dlyrics://lock 监听，可安全握手）
+      try {
+        if (localStorage.getItem(DLYRICS_OPEN_KEY) === "1") {
+          void get().openDesktopLyrics(true);
+        }
+      } catch {}
     } catch (e) {
       set({ ready: true });
       get().toast(tr(`初始化失败：${e}`, `Initialization failed: ${e}`), "error");
@@ -877,15 +907,25 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => 
   },
   // ---------- 桌面歌词 ----------
 
-  async openDesktopLyrics() {
+  async openDesktopLyrics(silent?: boolean) {
     try {
-      await api.desktopLyricsOpen();
-      set({ desktopLyricsOn: true, desktopLyricsLock: false });
+      const locked = Boolean(await api.desktopLyricsOpen());
+      try {
+        localStorage.setItem(DLYRICS_OPEN_KEY, "1");
+      } catch {}
+      set({ desktopLyricsOn: true, desktopLyricsLock: locked });
       // 窗口是全新的（没有历史帧可沿用）：强制下一帧携带完整歌词
       resetDesktopLyricsFrame();
       // 立即推一帧当前状态（窗口加载完成可能晚于这次推送，靠后续 pos 事件补）
       pushDesktopLyrics(get());
-      get().toast(tr("桌面歌词已开启（L 键切换）", "Desktop lyrics enabled (press L to toggle)"), "info");
+      if (silent !== true) {
+        get().toast(
+          locked
+            ? tr("桌面歌词已开启并保持锁定（L 键解锁）", "Desktop lyrics restored locked (press L to unlock)")
+            : tr("桌面歌词已开启（L 键切换）", "Desktop lyrics enabled (press L to toggle)"),
+          "info"
+        );
+      }
     } catch (e) {
       get().toast(String(e), "error");
     }
@@ -894,6 +934,9 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => 
   async closeDesktopLyrics() {
     try {
       await api.desktopLyricsClose();
+      try {
+        localStorage.setItem(DLYRICS_OPEN_KEY, "0");
+      } catch {}
       set({ desktopLyricsOn: false, desktopLyricsLock: false });
     } catch (e) {
       get().toast(String(e), "error");
@@ -914,10 +957,51 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => 
   },
 
   setDlyricsColors(c) {
-    set({ dlyricsColors: c });
+    const nextCfg = normalizeDlyricsConfig({
+      ...get().dlyricsConfig,
+      colors: { ...get().dlyricsConfig.colors, ...c },
+    });
+    set({ dlyricsColors: c, dlyricsConfig: nextCfg });
     saveDesktopLyricsColors(c);
+    saveDesktopLyricsConfig(nextCfg);
     // 即时生效：推一帧新颜色给悬浮窗（窗口没开时 push 内部自跳过）
     pushDesktopLyrics(get());
+  },
+  setDlyricsConfig(patch) {
+    const prev = get().dlyricsConfig;
+    const next = normalizeDlyricsConfig({
+      ...prev,
+      ...patch,
+      colors: patch.colors ? { ...prev.colors, ...patch.colors } : prev.colors,
+    });
+    const nextColors: DesktopLyricsColors = {
+      sung: next.colors.sung,
+      unsung: next.colors.unsung,
+      next: next.colors.next,
+    };
+    set({ dlyricsConfig: next, dlyricsColors: nextColors });
+    saveDesktopLyricsConfig(next);
+    pushDesktopLyrics(get());
+  },
+  resetDlyricsConfig() {
+    const next = normalizeDlyricsConfig(DEFAULT_DLYRICS_CONFIG);
+    const nextColors: DesktopLyricsColors = {
+      sung: next.colors.sung,
+      unsung: next.colors.unsung,
+      next: next.colors.next,
+    };
+    set({ dlyricsConfig: next, dlyricsColors: nextColors });
+    saveDesktopLyricsConfig(next);
+    pushDesktopLyrics(get());
+    get().toast(tr("已恢复桌面歌词默认样式", "Reset desktop lyrics style to default"), "info");
+  },
+  async resetDlyricsGeom() {
+    try {
+      await api.desktopLyricsResetGeom();
+      get().toast(tr("已重置桌面歌词位置与大小", "Reset desktop lyrics position and size"), "info");
+    } catch (e) {
+      get().toast(String(e), "error");
+    }
   },
   setMenubarLyrics(v) {
     set({ menubarLyricsOn: v });

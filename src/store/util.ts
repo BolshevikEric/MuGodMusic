@@ -1,4 +1,5 @@
 //! store 内部共享的小工具（无领域归属）。
+import { loadDesktopLyricsConfig, type DesktopLyricsConfig } from "../dlyricsConfig";
 import { loadDesktopLyricsColors, type DesktopLyricsColors } from "../theme";
 import type { Store } from "./contract";
 import { syncMenubarLyrics } from "./menubar";
@@ -27,7 +28,10 @@ export async function pushDesktopLyrics(
     | "desktopLyricsOn"
     | "speed"
     | "lyricOffsetMs"
-  > & { dlyricsColors?: DesktopLyricsColors }
+  > & {
+    dlyricsColors?: DesktopLyricsColors;
+    dlyricsConfig?: DesktopLyricsConfig;
+  }
 ) {
   syncMenubarLyrics(s);
   syncTaskbarLyrics(s);
@@ -40,6 +44,7 @@ export async function pushDesktopLyrics(
       const mod = await import("@tauri-apps/api/event");
       cachedEmit = mod.emit;
     }
+    const cfg = s.dlyricsConfig ?? loadDesktopLyricsConfig();
     cachedEmit(
       "dlyrics://push",
       {
@@ -53,6 +58,7 @@ export async function pushDesktopLyrics(
         title: s.current?.title ?? "",
         artist: s.current?.artist ?? "",
         colors: s.dlyricsColors ?? loadDesktopLyricsColors(),
+        config: cfg,
       } as Record<string, unknown>
     );
   } catch {

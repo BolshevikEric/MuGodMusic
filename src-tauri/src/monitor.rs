@@ -40,6 +40,12 @@ fn emit_to_frontend(app: &AppHandle, event: &str, payload: serde_json::Value, wa
         schedule_resuspend(&app2);
     });
 }
+fn is_dlyrics_visible(app: &AppHandle) -> bool {
+    app.get_webview_window("desktop-lyrics")
+        .and_then(|w| w.is_visible().ok())
+        .unwrap_or(false)
+}
+
 /// 监听系统默认输出设备变化（耳机插入/拔出、切换默认设备）：
 /// 用户未固定设备时自动重建输出流跟到新默认设备，并通知前端刷新设置页。
 /// cpal/Windows 无设备变更回调，用轮询实现（2s 间隔，仅查名字开销可忽略）。
@@ -84,6 +90,7 @@ pub(crate) fn monitor(app: AppHandle) {
     let mut was_active = false;
     let mut last_pos_emit = std::time::Instant::now() - std::time::Duration::from_secs(1);
     let mut last_smtc = std::time::Instant::now() - std::time::Duration::from_secs(1);
+    let mut last_dlyrics_playing = false;
 
     let mut diag = 0u32;
     loop {
@@ -121,17 +128,53 @@ pub(crate) fn monitor(app: AppHandle) {
         if active && !paused {
             if last_pos_emit.elapsed() >= std::time::Duration::from_millis(250) {
                 last_pos_emit = std::time::Instant::now();
+                let dur = eng.dur_ms.load(Ordering::Relaxed);
                 let payload = serde_json::json!({
-                    "pos": eng.played_pos_ms(),
-                    "dur": eng.dur_ms.load(Ordering::Relaxed),
+                    "pos": played_pos,
+                    "dur": dur,
                 });
-                // WebView 挂起时进度帧可丢（恢复后由 resync 补发），不值得唤醒
-                emit_to_frontend(&app, "player://pos", payload, false);
+                // WebView 挂起时进度帧可丢（恢复后由 resync 补发），不值得唤醒；
+                // 若此时桌面歌词正在显示，由后端直接向歌词窗口发轻量校准帧
+                let suspended = app
+                    .state::<AppState>()
+                    .webview_suspended
+                    .load(Ordering::SeqCst);
+                if suspended {
+                    if is_dlyrics_visible(&app) {
+                        let _ = app.emit_to(
+                            "desktop-lyrics",
+                            "dlyrics://tick",
+                            serde_json::json!({
+                                "pos": played_pos,
+                                "dur": dur,
+                                "playing": true,
+                            }),
+                        );
+                        last_dlyrics_playing = true;
+                    }
+                } else {
+                    emit_to_frontend(&app, "player://pos", payload, false);
+                }
             }
             // 同步系统媒体浮窗（SMTC）进度，每秒刷新一次
             if last_smtc.elapsed() >= std::time::Duration::from_secs(1) {
                 last_smtc = std::time::Instant::now();
                 eng.notify_smtc_pos();
+            }
+        } else if last_dlyrics_playing {
+            last_dlyrics_playing = false;
+            if app.state::<AppState>().webview_suspended.load(Ordering::SeqCst)
+                && is_dlyrics_visible(&app)
+            {
+                let _ = app.emit_to(
+                    "desktop-lyrics",
+                    "dlyrics://tick",
+                    serde_json::json!({
+                        "pos": played_pos,
+                        "dur": eng.dur_ms.load(Ordering::Relaxed),
+                        "playing": false,
+                    }),
+                );
             }
         }
 
@@ -161,6 +204,13 @@ pub(crate) fn monitor(app: AppHandle) {
                         }
                         // 清空上一首残留的任务栏歌词行，避免托盘挂起期间继续滚旧歌歌词
                         crate::taskbar_lyric::set_lines(vec![]);
+                        // 若主窗口挂起且桌面歌词开启，短暂唤醒主窗口拉取新歌词推给桌面歌词，随后重休眠
+                        if app.state::<AppState>().webview_suspended.load(Ordering::SeqCst)
+                            && is_dlyrics_visible(&app)
+                        {
+                            resume_main_webview(&app, true);
+                            schedule_resuspend(&app);
+                        }
                     }
                     Err(e) => {
                         eprintln!("[monitor] 预载续播失败: {e} → 回落前端编排");

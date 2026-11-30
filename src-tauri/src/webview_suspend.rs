@@ -37,17 +37,9 @@ pub(crate) fn show_main(app: &AppHandle) {
 }
 /// 挂起主窗口 WebView（WebView2 TrySuspend）：托盘隐藏时冻结并释放渲染进程内存。
 /// 音频由后端 rodio 播放，不依赖 WebView，挂起不影响播放。
-/// 桌面歌词"开启"（显示中）时不挂起：悬浮窗的歌词/暂停状态依赖主 WebView
-/// 的推送。窗口本体常驻（关闭=隐藏），以可见性为准——按存在性判断的话，
-/// 关掉歌词后主窗口会永远无法挂起回收内存
+/// 桌面歌词开启期间在挂起状态下由 Rust monitor 直接向歌词窗口推送轻量进度帧，
+/// 仅在预载自动切歌时短暂唤醒主窗口加载新歌词后重新挂起。
 pub(crate) fn suspend_main_webview(app: &AppHandle) {
-    let dlyrics_visible = app
-        .get_webview_window("desktop-lyrics")
-        .and_then(|w| w.is_visible().ok())
-        .unwrap_or(false);
-    if dlyrics_visible {
-        return;
-    }
     #[cfg(windows)]
     {
         let st = app.state::<AppState>();

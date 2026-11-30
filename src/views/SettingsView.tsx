@@ -13,13 +13,6 @@ import { useStore } from "../store";
 import { api } from "../api";
 import { Select } from "../components/Select";
 import { PLATFORM } from "../platform";
-import { getMenubarLyricsColor, setMenubarLyricsColor } from "../store/menubar";
-import {
-  getTaskbarLyricsColor,
-  getTaskbarLyricsDisplay,
-  setTaskbarLyricsColor,
-  setTaskbarLyricsDisplay,
-} from "../store/taskbar";
 import {
   ACCENTS,
   UI_THEMES,
@@ -32,6 +25,7 @@ import { useI18n } from "../i18n";
 import { remoteCoverCache } from "../utils";
 import { showUpdateDialog } from "../components/UpdateDialog";
 import ShortcutsSection from "../components/ShortcutsSection";
+import DesktopLyricsSection from "../components/DesktopLyricsSection";
 
 const EQ_FREQS = ["31", "62", "125", "250", "500", "1k", "2k", "4k", "8k", "16k"];
 
@@ -93,26 +87,6 @@ export default function SettingsView() {
   const setUiTheme = useStore((s) => s.setUiTheme);
   const accent = useStore((s) => s.accent);
   const setAccent = useStore((s) => s.setAccent);
-  const desktopLyricsOn = useStore((s) => s.desktopLyricsOn);
-  const desktopLyricsLock = useStore((s) => s.desktopLyricsLock);
-  const openDesktopLyrics = useStore((s) => s.openDesktopLyrics);
-  const closeDesktopLyrics = useStore((s) => s.closeDesktopLyrics);
-  const unlockDesktopLyrics = useStore((s) => s.unlockDesktopLyrics);
-  const dlyricsColors = useStore((s) => s.dlyricsColors);
-  const setDlyricsColors = useStore((s) => s.setDlyricsColors);
-  const lyricOffsetMs = useStore((s) => s.lyricOffsetMs);
-  const setLyricOffsetMs = useStore((s) => s.setLyricOffsetMs);
-  const menubarLyricsOn = useStore((s) => s.menubarLyricsOn);
-  const setMenubarLyrics = useStore((s) => s.setMenubarLyrics);
-  const taskbarLyricsOn = useStore((s) => s.taskbarLyricsOn);
-  const setTaskbarLyrics = useStore((s) => s.setTaskbarLyrics);
-  const [menubarColor, setMenubarColorState] = useState(() => getMenubarLyricsColor());
-  const [installingExt, setInstallingExt] = useState(false);
-  const [taskbarColor, setTaskbarColorState] = useState(() => getTaskbarLyricsColor());
-  const [taskbarDisplay, setTaskbarDisplayState] = useState(() => getTaskbarLyricsDisplay());
-  const [taskbarDisplays, setTaskbarDisplays] = useState<
-    { id: string; name: string; primary: boolean; has_taskbar: boolean }[]
-  >([]);
   const clearCache = useStore((s) => s.clearCache);
   const cacheLimit = useStore((s) => s.cacheLimit);
   const setCacheLimit = useStore((s) => s.setCacheLimit);
@@ -189,10 +163,6 @@ export default function SettingsView() {
       })
       .catch(() => {});
     refreshDevices();
-    api
-      .taskbarLyricsListDisplays()
-      .then(setTaskbarDisplays)
-      .catch(() => {});
     api
       .getAppInfo()
       .then((i) => {
@@ -319,17 +289,43 @@ export default function SettingsView() {
       <h1
         className={
           isLiquid
-            ? "text-[24px] font-bold flex items-center gap-3 mb-6 text-[var(--ink)] tracking-tight"
-            : "text-[22px] font-bold flex items-center gap-2.5 mb-5"
+            ? "text-[24px] font-bold flex items-center gap-3 mb-4 text-[var(--ink)] tracking-tight"
+            : "text-[22px] font-bold flex items-center gap-2.5 mb-4"
         }
       >
         <SettingsIcon size={isLiquid ? 22 : 20} className="text-[var(--accent)]" />
         {tr("设置", "Settings")}
       </h1>
 
+      {/* 快捷分区导航 */}
+      <div className="flex items-center gap-1.5 flex-wrap mb-4">
+        {(
+          [
+            { id: "sec-general", label: tr("通用", "General") },
+            { id: "sec-appearance", label: tr("外观", "Appearance") },
+            { id: "sec-dlyrics", label: tr("桌面歌词", "Desktop Lyrics") },
+            { id: "sec-folders", label: tr("音乐库", "Library") },
+            { id: "sec-playback", label: tr("播放", "Playback") },
+            { id: "sec-cache", label: tr("缓存", "Cache") },
+            { id: "sec-shortcuts", label: tr("快捷键", "Shortcuts") },
+            { id: "sec-about", label: tr("关于", "About") },
+          ] as const
+        ).map((nav) => (
+          <button
+            key={nav.id}
+            onClick={() =>
+              document.getElementById(nav.id)?.scrollIntoView({ behavior: "smooth", block: "start" })
+            }
+            className="px-3 py-1 rounded-full text-[11.5px] text-[var(--ink-2)] hover:text-[var(--ink)] hover:bg-[var(--shade-hover)] border border-[var(--line)] transition-colors"
+          >
+            {nav.label}
+          </button>
+        ))}
+      </div>
+
       <div className={`flex flex-col gap-4 ${isLiquid ? "max-w-[820px]" : "max-w-[760px]"}`}>
         {/* 通用 */}
-        <section style={{ ["--row-idx" as string]: 0 }} className={sectionClass}>
+        <section id="sec-general" style={{ ["--row-idx" as string]: 0 }} className={sectionClass}>
           <h2 className="text-[14.5px] font-semibold mb-4">{tr("通用", "General")}</h2>
           <div className="flex items-center gap-4 mb-4">
             <span className="text-[12.5px] text-[var(--ink-2)] min-w-[116px] shrink-0">
@@ -403,7 +399,7 @@ export default function SettingsView() {
         </section>
 
         {/* 外观 */}
-        <section style={{ ["--row-idx" as string]: 1 }} className={sectionClass}>
+        <section id="sec-appearance" style={{ ["--row-idx" as string]: 1 }} className={sectionClass}>
           <h2 className="text-[14.5px] font-semibold mb-4">{tr("外观", "Appearance")}</h2>
           <div className="flex items-center gap-4 mb-4">
             <span className="text-[12.5px] text-[var(--ink-2)] min-w-[116px] shrink-0">
@@ -525,259 +521,19 @@ export default function SettingsView() {
               </label>
             </div>
           </div>
-
-          {/* 桌面歌词开关 */}
-          <div className="flex items-center gap-4 mt-4 pt-4 border-t border-[var(--line)]">
-            <span className="text-[12.5px] text-[var(--ink-2)] min-w-[116px] shrink-0">
-              {tr("桌面歌词", "Desktop Lyrics")}
-            </span>
-            <button
-              className={
-                isSkeuo
-                  ? `skeuo-pill ${desktopLyricsOn ? "active" : ""}`
-                  : `px-4 py-1.5 rounded-full text-[12px] transition-colors ${
-                      desktopLyricsOn
-                        ? "text-[var(--accent-strong)] font-medium"
-                        : "text-[var(--ink-2)] hover:text-[var(--ink)] hover:bg-[var(--shade-hover)]"
-                    }`
-              }
-              style={!isSkeuo && desktopLyricsOn ? { background: "var(--accent-weak)" } : undefined}
-              onClick={() =>
-                desktopLyricsOn
-                  ? desktopLyricsLock
-                    ? unlockDesktopLyrics()
-                    : closeDesktopLyrics()
-                  : openDesktopLyrics()
-              }
-            >
-              {desktopLyricsOn
-                ? desktopLyricsLock
-                  ? tr("已锁定（点按解锁）", "Locked (Click to Unlock)")
-                  : tr("已开启", "On")
-                : tr("已关闭", "Off")}
-            </button>
-            <span className="text-[11.5px] text-[var(--ink-3)]">
-              {tr("快捷键 L：开启 / 关闭 / 解锁", "Shortcut L: Toggle / Unlock")}
-            </span>
-          </div>
-
-          {/* 桌面歌词配色 */}
-          <div className="flex items-center gap-4 mt-3 pl-0">
-            <span className="text-[12.5px] text-[var(--ink-2)] min-w-[116px] shrink-0">
-              {tr("桌面歌词配色", "Lyrics Colors")}
-            </span>
-            <LyricColorPickers
-              values={dlyricsColors}
-              onChange={(k, v) => setDlyricsColors({ ...dlyricsColors, [k]: v })}
-            />
-          </div>
-
-          {/* 歌词时间偏移微调（蓝牙延迟等场景可手动延后/提前） */}
-          <div className="flex items-center gap-4 mt-4 pt-4 border-t border-[var(--line)]">
-            <span className="text-[12.5px] text-[var(--ink-2)] min-w-[116px] shrink-0">
-              {tr("歌词偏移", "Lyrics Offset")}
-            </span>
-            <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                className="btn-secondary !py-1 !px-2.5 !text-[11.5px] whitespace-nowrap shrink-0"
-                onClick={() => setLyricOffsetMs(lyricOffsetMs - 50)}
-                title={tr("延后 50ms（歌词偏快时点此）", "Delay 50ms (if lyrics are early)")}
-              >
-                -50ms
-              </button>
-              <span className="text-[12px] text-[var(--ink)] tabular-nums min-w-[84px] text-center whitespace-nowrap shrink-0">
-                {lyricOffsetMs === 0
-                  ? "0 ms"
-                  : lyricOffsetMs < 0
-                    ? tr(`延后 ${-lyricOffsetMs}ms`, `Delay ${-lyricOffsetMs}ms`)
-                    : tr(`提前 ${lyricOffsetMs}ms`, `Ahead ${lyricOffsetMs}ms`)}
-              </span>
-              <button
-                className="btn-secondary !py-1 !px-2.5 !text-[11.5px] whitespace-nowrap shrink-0"
-                onClick={() => setLyricOffsetMs(lyricOffsetMs + 50)}
-                title={tr("提前 50ms（歌词偏慢时点此）", "Advance 50ms (if lyrics are late)")}
-              >
-                +50ms
-              </button>
-              {lyricOffsetMs !== 0 && (
-                <button
-                  className="btn-secondary !py-1 !px-2.5 !text-[11px] ml-1 whitespace-nowrap shrink-0"
-                  onClick={() => setLyricOffsetMs(0)}
-                >
-                  {tr("归零", "Reset")}
-                </button>
-              )}
-            </div>
-            <span className="text-[11.5px] text-[var(--ink-3)] min-w-0 leading-snug">
-              {tr(
-                "已自动补偿声卡缓冲；使用蓝牙耳机等高延迟设备时可继续调负延后",
-                "Audio buffer delay is auto-compensated; lower further for high-latency Bluetooth headphones"
-              )}
-            </span>
-          </div>
-
-          {/* 菜单栏歌词（Linux/GNOME 顶栏） */}
-          {platform === "linux" && (
-            <>
-              <div className="flex items-center gap-4 mt-4 pt-4 border-t border-[var(--line)]">
-                <span className="text-[12.5px] text-[var(--ink-2)] min-w-[116px] shrink-0">
-                  {tr("菜单栏歌词", "Top Bar Lyrics")}
-                </span>
-                <button
-                  className={
-                    isSkeuo
-                      ? `skeuo-pill ${menubarLyricsOn ? "active" : ""}`
-                      : `px-4 py-1.5 rounded-full text-[12px] transition-colors ${
-                          menubarLyricsOn
-                            ? "text-[var(--accent-strong)] font-medium"
-                            : "text-[var(--ink-2)] hover:text-[var(--ink)] hover:bg-[var(--shade-hover)]"
-                        }`
-                  }
-                  style={!isSkeuo && menubarLyricsOn ? { background: "var(--accent-weak)" } : undefined}
-                  onClick={() => setMenubarLyrics(!menubarLyricsOn)}
-                >
-                  {menubarLyricsOn ? tr("已开启", "On") : tr("已关闭", "Off")}
-                </button>
-                <button
-                  className="btn-secondary !py-1 !px-2.5 !text-[11px]"
-                  disabled={installingExt}
-                  onClick={async () => {
-                    setInstallingExt(true);
-                    try {
-                      useStore.getState().toast(await api.menubarExtensionInstall(), "info");
-                    } catch (e) {
-                      useStore.getState().toast(String(e), "error");
-                    } finally {
-                      setInstallingExt(false);
-                    }
-                  }}
-                >
-                  {installingExt
-                    ? tr("安装中…", "Installing…")
-                    : tr("安装 GNOME 扩展", "Install GNOME Extension")}
-                </button>
-                <label
-                  className="relative w-7 h-7 shrink-0 overflow-hidden rounded-full cursor-pointer transition-transform hover:scale-110"
-                  style={{
-                    background: menubarColor || "var(--shade-strong)",
-                    boxShadow: "0 0 0 1px var(--line), inset 0 0 0 1px rgba(0,0,0,0.06)",
-                  }}
-                  title={tr("顶栏歌词颜色", "Top bar lyrics color")}
-                >
-                  {!menubarColor && (
-                    <span className="absolute inset-0 flex items-center justify-center text-[9px] text-[var(--ink-3)]">
-                      {tr("默认", "Auto")}
-                    </span>
-                  )}
-                  <input
-                    type="color"
-                    value={menubarColor || "#ffffff"}
-                    onChange={(e) => {
-                      setMenubarColorState(e.target.value);
-                      setMenubarLyricsColor(e.target.value);
-                    }}
-                    className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
-                  />
-                </label>
-                {menubarColor && (
-                  <button
-                    className="btn-secondary !py-1 !px-2.5 !text-[11px]"
-                    onClick={() => {
-                      setMenubarColorState("");
-                      setMenubarLyricsColor("");
-                    }}
-                  >
-                    {tr("默认", "Default")}
-                  </button>
-                )}
-              </div>
-              <p className="text-[11.5px] text-[var(--ink-3)] mt-2">
-                {tr(
-                  "在系统顶栏显示当前歌词行，与悬浮歌词相互独立；色块可自定义文字颜色（默认跟随顶栏主题）。首次使用先点「安装 GNOME 扩展」；Wayland 下安装后需注销并重新登录一次扩展才会出现。",
-                  'Shows the current lyric line in the system top bar independently from desktop lyrics. Color follows your top bar theme by default. Click "Install GNOME Extension" first (on Wayland, log out and back in for it to appear).'
-                )}
-              </p>
-            </>
-          )}
-
-          {/* 任务栏歌词（Windows） */}
-          {platform === "windows" && (
-            <>
-              <div className="flex items-center gap-4 mt-4 pt-4 border-t border-[var(--line)]">
-                <span className="text-[12.5px] text-[var(--ink-2)] min-w-[116px] shrink-0">
-                  {tr("任务栏歌词", "Taskbar Lyrics")}
-                </span>
-                <button
-                  className={
-                    isSkeuo
-                      ? `skeuo-pill ${taskbarLyricsOn ? "active" : ""}`
-                      : `px-4 py-1.5 rounded-full text-[12px] transition-colors ${
-                          taskbarLyricsOn
-                            ? "text-[var(--accent-strong)] font-medium"
-                            : "text-[var(--ink-2)] hover:text-[var(--ink)] hover:bg-[var(--shade-hover)]"
-                        }`
-                  }
-                  style={!isSkeuo && taskbarLyricsOn ? { background: "var(--accent-weak)" } : undefined}
-                  onClick={() => setTaskbarLyrics(!taskbarLyricsOn)}
-                >
-                  {taskbarLyricsOn ? tr("已开启", "On") : tr("已关闭", "Off")}
-                </button>
-                <Select
-                  value={taskbarDisplay}
-                  className="!h-7 !text-[11.5px] min-w-[175px]"
-                  options={[
-                    { value: "all", label: tr("全部显示器", "All Displays") },
-                    ...taskbarDisplays.map((d) => ({
-                      value: d.id,
-                      label: `${d.primary ? tr("主显示器", "Primary") : tr("副屏", "Secondary")} · ${d.name}${d.has_taskbar ? "" : tr("（无任务栏）", " (No taskbar)")}`,
-                    })),
-                  ]}
-                  onChange={(v) => {
-                    setTaskbarDisplayState(v);
-                    setTaskbarLyricsDisplay(v);
-                  }}
-                />
-                <label
-                  className="relative w-7 h-7 shrink-0 overflow-hidden rounded-full cursor-pointer transition-transform hover:scale-110"
-                  style={{
-                    background: taskbarColor || "var(--shade-strong)",
-                    boxShadow: "0 0 0 1px var(--line), inset 0 0 0 1px rgba(0,0,0,0.06)",
-                  }}
-                  title={tr("任务栏歌词颜色", "Taskbar lyrics color")}
-                >
-                  {!taskbarColor && (
-                    <span className="absolute inset-0 flex items-center justify-center text-[9px] text-[var(--ink-3)]">
-                      {tr("默认", "Auto")}
-                    </span>
-                  )}
-                  <input
-                    type="color"
-                    value={taskbarColor || "#ffffff"}
-                    onChange={(e) => {
-                      setTaskbarColorState(e.target.value);
-                      setTaskbarLyricsColor(e.target.value);
-                    }}
-                    className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
-                  />
-                </label>
-                {taskbarColor && (
-                  <button
-                    className="btn-secondary !py-1 !px-2.5 !text-[11px]"
-                    onClick={() => {
-                      setTaskbarColorState("");
-                      setTaskbarLyricsColor("");
-                    }}
-                  >
-                    {tr("默认", "Default")}
-                  </button>
-                )}
-              </div>
-            </>
-          )}
         </section>
 
+        {/* 桌面歌词与系统栏歌词（独立模块） */}
+        <DesktopLyricsSection
+          sectionClass={sectionClass}
+          isSkeuo={isSkeuo}
+          isLiquid={isLiquid}
+          rowIdx={2}
+          platform={platform}
+        />
+
         {/* 音乐文件夹 */}
-        <section style={{ ["--row-idx" as string]: 2 }} className={sectionClass}>
+        <section id="sec-folders" style={{ ["--row-idx" as string]: 3 }} className={sectionClass}>
           <div className="flex items-center justify-between mb-3">
             <h2 className="text-[14.5px] font-semibold">{tr("音乐文件夹", "Music Folders")}</h2>
             <div className="flex items-center gap-2">
@@ -938,7 +694,7 @@ export default function SettingsView() {
         </section>
 
         {/* 播放 */}
-        <section style={{ ["--row-idx" as string]: 4 }} className={sectionClass}>
+        <section id="sec-playback" style={{ ["--row-idx" as string]: 5 }} className={sectionClass}>
           <h2 className="text-[14.5px] font-semibold mb-4">{tr("播放", "Playback")}</h2>
           <div className="flex items-center gap-4 mb-4">
             <span className="text-[12.5px] text-[var(--ink-2)] min-w-[116px] shrink-0">
@@ -1196,7 +952,7 @@ export default function SettingsView() {
         </section>
 
         {/* 缓存 */}
-        <section style={{ ["--row-idx" as string]: 7 }} className={sectionClass}>
+        <section id="sec-cache" style={{ ["--row-idx" as string]: 8 }} className={sectionClass}>
           <h2 className="text-[14.5px] font-semibold mb-3">{tr("缓存", "Cache")}</h2>
           <div className="flex flex-wrap items-center gap-3 mb-3.5">
             <span className="text-[12.5px] text-[var(--ink-2)] min-w-[116px] shrink-0">
@@ -1295,15 +1051,17 @@ export default function SettingsView() {
         </section>
 
         {/* 快捷键 */}
-        <ShortcutsSection
-          sectionClass={sectionClass}
-          isSkeuo={isSkeuo}
-          isLiquid={isLiquid}
-          rowIdx={8}
-        />
+        <div id="sec-shortcuts">
+          <ShortcutsSection
+            sectionClass={sectionClass}
+            isSkeuo={isSkeuo}
+            isLiquid={isLiquid}
+            rowIdx={9}
+          />
+        </div>
 
         {/* 关于与更新 */}
-        <section style={{ ["--row-idx" as string]: 9 }} className={sectionClass}>
+        <section id="sec-about" style={{ ["--row-idx" as string]: 10 }} className={sectionClass}>
           <h2 className="text-[14.5px] font-semibold mb-3">{tr("关于与更新", "About & Updates")}</h2>
           <div className="flex items-center gap-4">
             <span className="text-[12.5px] text-[var(--ink-2)] min-w-[116px] shrink-0">
@@ -1493,62 +1251,6 @@ function VSlider({
         className="absolute left-1/2 -translate-x-1/2 -translate-y-1/2 w-5 h-2.5 rounded-full bg-white shadow"
         style={{ top: y }}
       />
-    </div>
-  );
-}
-
-/** 三色取色器组 */
-function LyricColorPickers({
-  values,
-  defaults,
-  onChange,
-}: {
-  values: { sung: string; unsung: string; next: string };
-  defaults?: { sung: string; unsung: string; next: string };
-  onChange: (key: "sung" | "unsung" | "next", v: string) => void;
-}) {
-  const { tr } = useI18n();
-  return (
-    <div className="flex items-center gap-5">
-      {(
-        [
-          { key: "sung", label: tr("已唱", "Sung") },
-          { key: "unsung", label: tr("未唱", "Unsung") },
-          { key: "next", label: tr("下一句", "Next") },
-        ] as const
-      ).map((c) => {
-        const raw = values[c.key] || defaults?.[c.key] || "#ffffff";
-        const m = raw.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
-        const hex = m
-          ? `#${[m[1], m[2], m[3]]
-              .map((v) => (+v).toString(16).padStart(2, "0"))
-              .join("")}`
-          : /^#[0-9a-fA-F]{6}$/.test(raw)
-            ? raw
-            : "#ffffff";
-        return (
-          <label
-            key={c.key}
-            className="flex items-center gap-1.5 cursor-pointer"
-            title={tr(`${c.label}颜色（点击选择）`, `${c.label} color (click to pick)`)}
-          >
-            <span
-              className="w-5 h-5 rounded-full inline-block"
-              style={{
-                background: hex,
-                boxShadow: "0 0 0 1px var(--line), inset 0 0 0 1px rgba(0,0,0,0.06)",
-              }}
-            />
-            <span className="text-[11.5px] text-[var(--ink-2)]">{c.label}</span>
-            <input
-              type="color"
-              value={hex}
-              onChange={(e) => onChange(c.key, e.target.value)}
-              className="w-0 h-0 opacity-0"
-            />
-          </label>
-        );
-      })}
     </div>
   );
 }

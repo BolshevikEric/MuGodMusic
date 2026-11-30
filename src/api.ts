@@ -411,7 +411,7 @@ export const api = {
     invoke<{ version: string; dataDir: string; platform: string }>(
       "get_app_info",
     ),
-  desktopLyricsOpen: () => invoke<void>("desktop_lyrics_open"),
+  desktopLyricsOpen: () => invoke<boolean>("desktop_lyrics_open"),
   desktopLyricsClose: () => invoke<void>("desktop_lyrics_close"),
   enterMiniMode: () => invoke<void>("enter_mini_mode"),
   exitMiniMode: () => invoke<void>("exit_mini_mode"),
@@ -446,7 +446,10 @@ export const api = {
   taskbarLyricsSetDisplay: (display: string) =>
     invoke<void>("taskbar_lyrics_set_display", { display }),
   desktopLyricsUnlock: () => invoke<void>("desktop_lyrics_unlock"),
+  desktopLyricsIsLocked: () => invoke<boolean>("desktop_lyrics_is_locked"),
   desktopLyricsIsOpen: () => invoke<boolean>("desktop_lyrics_is_open"),
+  desktopLyricsResetGeom: () => invoke<void>("desktop_lyrics_reset_geom"),
+  appOpenDlyricsSettings: () => invoke<void>("app_open_dlyrics_settings"),
   /** 远程封面经后端下载落盘（绕开 WebKit 系统代理依赖），返回本地路径 */
   fetchCover: (url: string) => invoke<string>("fetch_cover", { url }),
   desktopLyricsSetAlwaysTop: (on: boolean) =>

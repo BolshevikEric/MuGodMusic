@@ -159,7 +159,7 @@ pub(crate) fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
         &[&show, &dlyrics, &sep1, &pp, &prev, &next, &sep2, &quit],
     )?;
 
-    // 监听桌面歌词锁定与关闭事件，实时更新托盘菜单文字
+    // 监听桌面歌词锁定与关闭事件，实时更新托盘菜单文字并持久化锁定状态
     let app_lock = app.clone();
     app.listen("dlyrics://lock", move |ev| {
         if let Ok(payload) = serde_json::from_str::<serde_json::Value>(ev.payload()) {
@@ -167,20 +167,18 @@ pub(crate) fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
                 .get("locked")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
-            app_lock
-                .state::<AppState>()
-                .dlyrics_locked
-                .store(locked, Ordering::SeqCst);
+            let st = app_lock.state::<AppState>();
+            st.dlyrics_locked.store(locked, Ordering::SeqCst);
+            {
+                let conn = st.db.lock();
+                crate::db::set_setting(&conn, "dlyrics_locked", if locked { "1" } else { "0" });
+            }
             update_dlyrics_tray(&app_lock);
         }
     });
 
     let app_closed = app.clone();
     app.listen("dlyrics://closed", move |_| {
-        app_closed
-            .state::<AppState>()
-            .dlyrics_locked
-            .store(false, Ordering::SeqCst);
         update_dlyrics_tray(&app_closed);
     });
 

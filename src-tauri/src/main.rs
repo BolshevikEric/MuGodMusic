@@ -153,9 +153,6 @@ fn main() {
                         api.prevent_close();
                         let app = window.app_handle();
                         commands::persist_dlyrics_geom(app);
-                        app.state::<AppState>()
-                            .dlyrics_locked
-                            .store(false, Ordering::SeqCst);
                         let _ = window.hide();
                         let _ = app.emit("dlyrics://closed", serde_json::json!({}));
                         tray::update_dlyrics_tray(app);
@@ -303,6 +300,9 @@ fn main() {
                 }
             }
 
+            let init_dlyrics_locked =
+                db::get_setting(&conn, "dlyrics_locked").as_deref() == Some("1");
+
             app.manage(AppState {
                 db: Mutex::new(conn),
                 engine: eng,
@@ -311,7 +311,7 @@ fn main() {
                 scan_last: Mutex::new(
                     serde_json::json!({ "active": false, "done": 0, "total": 0 }),
                 ),
-                dlyrics_locked: AtomicBool::new(false),
+                dlyrics_locked: AtomicBool::new(init_dlyrics_locked),
             });
 
             let mhandle = handle.clone();
@@ -482,7 +482,11 @@ fn main() {
             commands::desktop_lyrics_open,
             commands::desktop_lyrics_close,
             commands::desktop_lyrics_unlock,
+            commands::desktop_lyrics_set_locked,
+            commands::desktop_lyrics_is_locked,
             commands::desktop_lyrics_is_open,
+            commands::desktop_lyrics_reset_geom,
+            commands::app_open_dlyrics_settings,
             commands::get_scan_state,
             commands::auto_check_update,
             commands::check_update,

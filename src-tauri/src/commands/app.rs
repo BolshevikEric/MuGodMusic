@@ -426,10 +426,7 @@ static DLYRICS_GEOM_TX: std::sync::Mutex<Option<std::sync::mpsc::Sender<()>>> =
     std::sync::Mutex::new(None);
 
 /// 立即把桌面歌词窗口的位置尺寸存进设置表（逻辑像素 "x,y,w,h" 四元组）。
-/// 几何里存的是"歌词区高度"：实际窗口顶部还有 40px 控制条预留区（前端
-/// 常驻，不 hover 时全透明）——保存时减、打开时加，保证歌词区尺寸稳定
 pub(crate) fn persist_dlyrics_geom(app: &AppHandle) {
-    const CTRL_STRIP: f64 = 40.0;
     let Some(w) = app.get_webview_window("desktop-lyrics") else {
         return;
     };
@@ -438,9 +435,9 @@ pub(crate) fn persist_dlyrics_geom(app: &AppHandle) {
         let geom = format!(
             "{},{},{},{}",
             pos.x as f64 / scale,
-            pos.y as f64 / scale + CTRL_STRIP,
-            size.width as f64 / scale,
-            ((size.height as f64 / scale) - CTRL_STRIP).max(70.0)
+            pos.y as f64 / scale,
+            (size.width as f64 / scale).max(360.0),
+            (size.height as f64 / scale).max(190.0)
         );
         let st = app.state::<AppState>();
         let conn = st.db.lock();
@@ -469,10 +466,20 @@ pub(crate) fn schedule_persist_dlyrics_geom(app: &AppHandle) {
 }
 
 /// 打开桌面歌词窗口（透明、无边框、置顶、跳过任务栏）。
-/// 已存在则恢复显示并解除锁定残留。窗口加载 desktop-lyrics.html（dev 下走 Vite 端口）。
+/// 已存在则恢复显示并应用保存的置顶与锁定状态。窗口加载 desktop-lyrics.html（dev 下走 Vite 端口）。
+/// 返回当前窗口是否处于锁定（鼠标穿透）状态。
 #[tauri::command]
-pub async fn desktop_lyrics_open(app: AppHandle) -> Result<(), String> {
+pub async fn desktop_lyrics_open(app: AppHandle) -> Result<bool, String> {
+    use std::sync::atomic::Ordering;
     use tauri::{WebviewUrl, WebviewWindowBuilder};
+    let (want_top, want_locked) = {
+        let st = app.state::<AppState>();
+        let conn = st.db.lock();
+        (
+            db::get_setting(&conn, "dlyrics_always_top").as_deref() != Some("0"),
+            db::get_setting(&conn, "dlyrics_locked").as_deref() == Some("1"),
+        )
+    };
     if let Some(w) = app.get_webview_window("desktop-lyrics") {
         // 僵尸自愈：底层窗口可能已被 WM 销毁而对象仍挂在注册表（XWayland
         // 快速显隐下发生过）——show 会无声失败，歌词从此打不开。探测窗口
@@ -480,28 +487,19 @@ pub async fn desktop_lyrics_open(app: AppHandle) -> Result<(), String> {
         if w.outer_position().is_ok() {
             let _ = w.show();
             // re-show 后 WM 可能丢弃 always-on-top：按存的偏好重新断言
-            //（真机/虚拟机 mutter 都出现过置顶丢失；读失败则保持创建默认）
-            let want_top = {
-                let st = app.state::<AppState>();
-                let conn = st.db.lock();
-                db::get_setting(&conn, "dlyrics_always_top")
-            };
-            let _ = w.set_always_on_top(want_top.as_deref() != Some("0"));
-            // 重开必须解除锁定残留：锁定 = 鼠标穿透（set_ignore_cursor_events），
-            // 只 show 不解锁的话得到的是一个永远点不着、也没有控制条的窗口
-            //（歌词窗口自身的 locked 状态只认 dlyrics://lock 事件）
-            let _ = w.set_ignore_cursor_events(false);
-            let _ = app.emit("dlyrics://lock", serde_json::json!({ "locked": false }));
+            let _ = w.set_always_on_top(want_top);
+            let _ = w.set_ignore_cursor_events(want_locked);
             app.state::<AppState>()
                 .dlyrics_locked
-                .store(false, std::sync::atomic::Ordering::SeqCst);
+                .store(want_locked, Ordering::SeqCst);
+            let _ = app.emit("dlyrics://lock", serde_json::json!({ "locked": want_locked }));
             // show 异步生效：稍等再刷托盘文字，否则 is_visible 读到旧值
             let app2 = app.clone();
             std::thread::spawn(move || {
                 std::thread::sleep(std::time::Duration::from_millis(300));
                 crate::tray::update_dlyrics_tray(&app2);
             });
-            return Ok(());
+            return Ok(want_locked);
         }
         eprintln!("[dlyrics] 检测到僵尸窗口，销毁后重建");
         let _ = w.destroy();
@@ -527,26 +525,10 @@ pub async fn desktop_lyrics_open(app: AppHandle) -> Result<(), String> {
             format!("desktop-lyrics.html{suffix}")
         }
     };
-    let (w, h) = (800.0f64, 110.0f64);
+    let (w, h) = (800.0f64, 210.0f64);
     // 位置记忆：上次关闭时保存的 geometry（逻辑像素），无记录则默认主屏
-    // 水平居中、垂直 82% 处（不挡任务栏）
-    let default_pos = || {
-        app.primary_monitor()
-            .ok()
-            .flatten()
-            .map(|m| {
-                let s = m.size();
-                let sc = m.scale_factor();
-                let (sw, sh) = (s.width as f64 / sc, s.height as f64 / sc);
-                ((sw - w) / 2.0, sh * 0.82 - h / 2.0)
-            })
-            .unwrap_or((120.0, 640.0))
-    };
-    // "x,y,w,h" 四元组（逻辑像素）。
-    // 注意：几何里存的是“歌词区高度”；实际窗口还要加上顶部 40px 的
-    // 控制条预留区（前端常驻，不 hover 时全透明）——打开加、关闭减，
-    // 保证歌词区始终是用户设定的高度，控制条不挤占歌词空间
-    const CTRL_STRIP: f64 = 40.0;
+    // 水平居中、垂直 80% 处（不挡任务栏）
+    let default_pos = || dlyrics_default_pos(&app, w, h);
     let saved = {
         let st = app.state::<AppState>();
         let conn = st.db.lock();
@@ -555,9 +537,9 @@ pub async fn desktop_lyrics_open(app: AppHandle) -> Result<(), String> {
     let (x, y, ww, hh) = saved
         .and_then(|s| {
             let p: Vec<f64> = s.split(',').filter_map(|v| v.parse().ok()).collect();
-            (p.len() == 4).then_some((p[0], p[1], p[2], p[3]))
+            (p.len() == 4 && p.iter().all(|v| v.is_finite())).then_some((p[0], p[1], p[2], p[3]))
         })
-        .map(|(x, y, ww, hh)| (x, y, ww.max(320.0), hh.max(70.0)))
+        .map(|(x, y, ww, hh)| (x, y, ww.max(360.0), hh.max(190.0)))
         .unwrap_or_else(|| {
             let (x, y) = default_pos();
             (x, y, w, h)
@@ -565,17 +547,17 @@ pub async fn desktop_lyrics_open(app: AppHandle) -> Result<(), String> {
     let mut builder =
         WebviewWindowBuilder::new(&app, "desktop-lyrics", WebviewUrl::App(url.into()))
             .title(crate::i18n::pick("桌面歌词", "Desktop Lyrics"))
-            .inner_size(ww, hh + CTRL_STRIP)
-            .position(x, (y - CTRL_STRIP).max(0.0))
+            .inner_size(ww, hh)
+            .position(x, y)
             .decorations(false)
-            .always_on_top(true)
+            .always_on_top(want_top)
             .skip_taskbar(true)
             .resizable(true)
             // 拖拽热区铺满全窗（data-tauri-drag-region）：可最大化窗口双击热区
             // 会被系统当成"双击标题栏"最大化，歌词条铺满全屏显然不是预期
             .maximizable(false)
             // 无最小尺寸可把窗口拖缩到 0：控制条与歌词全被压没
-            .min_inner_size(360.0, 150.0)
+            .min_inner_size(360.0, 190.0)
             // 打开歌词不该从主窗口抢走键盘焦点（空格暂停等快捷键会失灵）
             .focused(false)
             .shadow(false);
@@ -608,7 +590,7 @@ pub async fn desktop_lyrics_open(app: AppHandle) -> Result<(), String> {
     {
         builder = builder.transparent(true);
     }
-    builder
+    let win = builder
         .build()
         .map_err(|e| {
             crate::i18n::pick(
@@ -616,11 +598,15 @@ pub async fn desktop_lyrics_open(app: AppHandle) -> Result<(), String> {
                 format!("Failed to create desktop lyrics window: {e}"),
             )
         })?;
+    if want_locked {
+        let _ = win.set_ignore_cursor_events(true);
+    }
     app.state::<AppState>()
         .dlyrics_locked
-        .store(false, std::sync::atomic::Ordering::SeqCst);
+        .store(want_locked, Ordering::SeqCst);
+    let _ = app.emit("dlyrics://lock", serde_json::json!({ "locked": want_locked }));
     crate::tray::update_dlyrics_tray(&app);
-    Ok(())
+    Ok(want_locked)
 }
 
 /// 关闭桌面歌词窗口 = 隐藏（不销毁）。销毁/创建循环有竞态：GTK 销毁是异步
@@ -633,25 +619,51 @@ pub async fn desktop_lyrics_close(app: AppHandle) -> Result<(), String> {
         persist_dlyrics_geom(&app);
         let _ = w.hide();
     }
-    app.state::<AppState>()
-        .dlyrics_locked
-        .store(false, std::sync::atomic::Ordering::SeqCst);
     crate::tray::update_dlyrics_tray(&app);
     Ok(())
 }
 
 /// 解锁桌面歌词（锁定 = set_ignore_cursor_events，穿透后窗口收不到点击，
-/// 由主窗口的全局快捷键/设置开关调此命令恢复交互）
+/// 由主窗口的全局快捷键/设置开关调此命令恢复交互），并持久化解除锁定状态
 #[tauri::command]
 pub async fn desktop_lyrics_unlock(app: AppHandle) -> Result<(), String> {
     if let Some(w) = app.get_webview_window("desktop-lyrics") {
         let _ = w.set_ignore_cursor_events(false);
     }
-    app.state::<AppState>()
-        .dlyrics_locked
-        .store(false, std::sync::atomic::Ordering::SeqCst);
+    {
+        let st = app.state::<AppState>();
+        st.dlyrics_locked
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        let conn = st.db.lock();
+        db::set_setting(&conn, "dlyrics_locked", "0");
+    }
     crate::tray::update_dlyrics_tray(&app);
     Ok(())
+}
+
+/// 持久化并同步桌面歌词锁定状态
+#[tauri::command]
+pub async fn desktop_lyrics_set_locked(app: AppHandle, locked: bool) -> Result<(), String> {
+    if let Some(w) = app.get_webview_window("desktop-lyrics") {
+        let _ = w.set_ignore_cursor_events(locked);
+    }
+    {
+        let st = app.state::<AppState>();
+        st.dlyrics_locked
+            .store(locked, std::sync::atomic::Ordering::SeqCst);
+        let conn = st.db.lock();
+        db::set_setting(&conn, "dlyrics_locked", if locked { "1" } else { "0" });
+    }
+    crate::tray::update_dlyrics_tray(&app);
+    Ok(())
+}
+
+/// 查询当前桌面歌词是否处于锁定状态
+#[tauri::command]
+pub async fn desktop_lyrics_is_locked(state: State<'_, AppState>) -> Result<bool, String> {
+    Ok(state
+        .dlyrics_locked
+        .load(std::sync::atomic::Ordering::SeqCst))
 }
 
 /// 记录桌面歌词置顶偏好（前端 toggle 后调用；后端 re-show 时据此断言）
@@ -665,6 +677,20 @@ pub async fn desktop_lyrics_set_always_top(
     Ok(())
 }
 
+/// 计算桌面歌词默认居中坐标（逻辑像素）
+fn dlyrics_default_pos(app: &AppHandle, w: f64, h: f64) -> (f64, f64) {
+    app.primary_monitor()
+        .ok()
+        .flatten()
+        .map(|m| {
+            let s = m.size();
+            let sc = m.scale_factor();
+            let (sw, sh) = (s.width as f64 / sc, s.height as f64 / sc);
+            (((sw - w) / 2.0).max(0.0), (sh * 0.80 - h / 2.0).max(0.0))
+        })
+        .unwrap_or((120.0, 640.0))
+}
+
 /// 桌面歌词窗口是否处于"开启"（显示中）。窗口本体常驻（关闭=隐藏），
 /// 主窗口挂起期间校准"词"按钮状态以可见性为准
 #[tauri::command]
@@ -673,6 +699,31 @@ pub async fn desktop_lyrics_is_open(app: AppHandle) -> Result<bool, String> {
         .get_webview_window("desktop-lyrics")
         .and_then(|w| w.is_visible().ok())
         .unwrap_or(false))
+}
+
+/// 重置桌面歌词窗口位置与默认尺寸（清除持久化的坐标；若窗口已存在则即时复位）
+#[tauri::command]
+pub async fn desktop_lyrics_reset_geom(app: AppHandle) -> Result<(), String> {
+    {
+        let st = app.state::<AppState>();
+        let conn = st.db.lock();
+        db::set_setting(&conn, "dlyrics_geom", "");
+    }
+    if let Some(w) = app.get_webview_window("desktop-lyrics") {
+        let (dw, dh) = (800.0f64, 210.0f64);
+        let (dx, dy) = dlyrics_default_pos(&app, dw, dh);
+        let _ = w.set_size(tauri::LogicalSize::new(dw, dh));
+        let _ = w.set_position(tauri::LogicalPosition::new(dx, dy));
+    }
+    Ok(())
+}
+
+/// 从桌面歌词窗口快捷跳转至主窗口的桌面歌词设置页面
+#[tauri::command]
+pub async fn app_open_dlyrics_settings(app: AppHandle) -> Result<(), String> {
+    crate::webview_suspend::show_main(&app);
+    let _ = app.emit_to("main", "app://open-dlyrics-settings", serde_json::json!({}));
+    Ok(())
 }
 
 // ---------- 菜单栏歌词（Linux / GNOME 顶栏） ----------

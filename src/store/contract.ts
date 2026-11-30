@@ -24,6 +24,7 @@ import type {
   ViewName,
 } from "../types";
 import type { DesktopLyricsColors } from "../theme";
+import type { DesktopLyricsConfig } from "../dlyricsConfig";
 
 export interface Store {
   ready: boolean;
@@ -247,12 +248,17 @@ export interface Store {
   /** 桌面歌词：开关状态 + 打开/关闭/解锁动作 */
   desktopLyricsOn: boolean;
   desktopLyricsLock: boolean;
-  openDesktopLyrics(): Promise<void>;
+  openDesktopLyrics(silent?: boolean): Promise<void>;
   closeDesktopLyrics(): Promise<void>;
   unlockDesktopLyrics(): Promise<void>;
-  /** 桌面歌词三色（已唱/未唱/下一句） */
+  /** 桌面歌词三色（已唱/未唱/下一句，向后兼容） */
   dlyricsColors: DesktopLyricsColors;
   setDlyricsColors(c: DesktopLyricsColors): void;
+  /** 桌面歌词完整样式与行为配置 */
+  dlyricsConfig: DesktopLyricsConfig;
+  setDlyricsConfig(patch: Partial<DesktopLyricsConfig>): void;
+  resetDlyricsConfig(): void;
+  resetDlyricsGeom(): Promise<void>;
   /** 菜单栏歌词（Linux/GNOME 顶栏）：独立于悬浮歌词窗口的显示位 */
   menubarLyricsOn: boolean;
   setMenubarLyrics(v: boolean): void;
