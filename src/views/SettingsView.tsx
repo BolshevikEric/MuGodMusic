@@ -78,6 +78,10 @@ export default function SettingsView() {
   const setLanguage = useStore((s) => s.setLanguage);
   const closeAction = useStore((s) => s.closeAction);
   const setCloseAction = useStore((s) => s.setCloseAction);
+  const restoreView = useStore((s) => s.restoreView);
+  const setRestoreView = useStore((s) => s.setRestoreView);
+  const restorePlayback = useStore((s) => s.restorePlayback);
+  const setRestorePlayback = useStore((s) => s.setRestorePlayback);
   const autoUpdate = useStore((s) => s.autoUpdate);
   const wasapiExclusive = useStore((s) => s.wasapiExclusive);
   const setWasapiExclusive = useStore((s) => s.setWasapiExclusive);
@@ -362,7 +366,7 @@ export default function SettingsView() {
               ))}
             </div>
           </div>
-          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-4 mb-4">
             <span className="text-[12.5px] text-[var(--ink-2)] min-w-[116px] shrink-0">
               {tr("关闭窗口时", "On Close")}
             </span>
@@ -395,6 +399,48 @@ export default function SettingsView() {
                 </button>
               ))}
             </div>
+          </div>
+          <div className="flex items-center gap-4 mb-3">
+            <span className="text-[12.5px] text-[var(--ink-2)] min-w-[116px] shrink-0">
+              {tr("记住上次页面", "Remember Last Page")}
+            </span>
+            <SettingToggle
+              checked={restoreView}
+              isSkeuo={isSkeuo}
+              onToggle={() => setRestoreView(!restoreView)}
+              title={
+                restoreView
+                  ? tr("关闭记住上次页面", "Disable remembering last page")
+                  : tr("开启记住上次页面", "Enable remembering last page")
+              }
+            />
+            <span className="text-[11.5px] text-[var(--ink-3)]">
+              {tr(
+                "重启后恢复关闭前所在的页面与子视图上下文",
+                "Restore the last visited page and sub-view context on startup"
+              )}
+            </span>
+          </div>
+          <div className="flex items-center gap-4">
+            <span className="text-[12.5px] text-[var(--ink-2)] min-w-[116px] shrink-0">
+              {tr("记住播放进度", "Remember Progress")}
+            </span>
+            <SettingToggle
+              checked={restorePlayback}
+              isSkeuo={isSkeuo}
+              onToggle={() => setRestorePlayback(!restorePlayback)}
+              title={
+                restorePlayback
+                  ? tr("关闭记住播放进度", "Disable remembering playback progress")
+                  : tr("开启记住播放进度", "Enable remembering playback progress")
+              }
+            />
+            <span className="text-[11.5px] text-[var(--ink-3)]">
+              {tr(
+                "重启后恢复上次歌曲、队列与进度条位置（保持暂停）",
+                "Restore last track, queue, and position on startup (paused)"
+              )}
+            </span>
           </div>
         </section>
 
@@ -1133,6 +1179,46 @@ export default function SettingsView() {
         </div>
       </div>
     </div>
+  );
+}
+
+/** 通用开关组件（适配标准 / 液态玻璃 / 拟物主题） */
+function SettingToggle({
+  checked,
+  isSkeuo,
+  onToggle,
+  title,
+}: {
+  checked: boolean;
+  isSkeuo: boolean;
+  onToggle: () => void;
+  title: string;
+}) {
+  if (isSkeuo) {
+    return (
+      <button
+        className={`skeuo-switch ${checked ? "active" : ""}`}
+        onClick={onToggle}
+        title={title}
+      >
+        <span className="skeuo-switch-thumb" />
+      </button>
+    );
+  }
+  return (
+    <button
+      className={`relative w-10 h-[22px] rounded-full transition-colors shrink-0 ${
+        checked ? "bg-[var(--accent)]" : "bg-[var(--shade-strong)]"
+      }`}
+      onClick={onToggle}
+      title={title}
+    >
+      <span
+        className={`absolute top-[3px] w-4 h-4 rounded-full bg-white shadow transition-all ${
+          checked ? "left-[21px]" : "left-[3px]"
+        }`}
+      />
+    </button>
   );
 }
 

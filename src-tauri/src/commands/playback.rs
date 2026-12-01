@@ -176,6 +176,13 @@ pub async fn seek(state: State<'_, AppState>, ms: u64) -> Result<(), String> {
     engine_clone(&state).seek(ms)
 }
 
+/// 预设下一次 play_file 起播时的起始偏移（ms），用于恢复播放进度后点击播放无缝续播
+#[tauri::command]
+pub async fn set_pending_start_ms(state: State<'_, AppState>, ms: u64) -> Result<(), String> {
+    engine_clone(&state).set_pending_start_ms(ms);
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn set_volume(state: State<'_, AppState>, v: f32) -> Result<(), String> {
     engine_clone(&state).set_volume(v);

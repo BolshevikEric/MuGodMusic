@@ -117,6 +117,7 @@ pub async fn get_settings(state: State<'_, AppState>) -> Result<SettingsPayload,
     let language = db::get_setting(&conn, "language")
         .map(|s| crate::i18n::normalize_pref(&s).to_string())
         .unwrap_or_else(|| "auto".to_string());
+    let last_playback_pos = db::get_setting(&conn, "last_playback_pos").filter(|s| !s.is_empty());
     Ok(SettingsPayload {
         volume,
         speed,
@@ -131,6 +132,7 @@ pub async fn get_settings(state: State<'_, AppState>) -> Result<SettingsPayload,
         auto_update,
         wasapi_exclusive,
         language,
+        last_playback_pos,
     })
 }
 

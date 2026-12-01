@@ -141,6 +141,7 @@ fn main() {
                         // exit：显式退出——托盘图标存在时默认关闭可能仅移除窗口，
                         // 进程会以无窗口状态残留在托盘
                         api.prevent_close();
+                        persist_playback_pos_on_exit(app);
                         app.exit(0);
                     }
                 }
@@ -478,6 +479,7 @@ fn main() {
             commands::resume,
             commands::stop,
             commands::seek,
+            commands::set_pending_start_ms,
             commands::set_volume,
             commands::fx_set_enabled,
             commands::set_speed,
@@ -509,6 +511,9 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                persist_playback_pos_on_exit(app);
+            }
             // macOS 关闭窗口是隐藏（关闭行为=托盘）；Dock 图标始终存在，
             // 点它就应当把隐藏的主窗口唤回来，否则只能从菜单栏托盘菜单进入
             #[cfg(target_os = "macos")]
@@ -526,4 +531,30 @@ fn main() {
                 let _ = (app, event);
             }
         });
+}
+
+/// 退出应用前把引擎当前播放位置落盘（兜底托盘挂起期间听歌后直接退出的场景）
+pub(crate) fn persist_playback_pos_on_exit(app: &tauri::AppHandle) {
+    let Some(st) = app.try_state::<AppState>() else {
+        return;
+    };
+    let Some(snap) = st.engine.snapshot() else {
+        return;
+    };
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let payload = serde_json::json!({
+        "kind": snap.state.info.kind,
+        "id": snap.state.info.id,
+        "nid": snap.state.info.nid,
+        "qid": snap.state.info.qid,
+        "kgid": snap.state.info.kgid,
+        "path": snap.state.info.path,
+        "pos": snap.pos,
+        "savedAt": now_ms,
+    });
+    let conn = st.db.lock();
+    let _ = db::set_setting(&conn, "last_playback_pos", &payload.to_string());
 }

@@ -3,6 +3,7 @@ import type { StateCreator } from "zustand";
 import { api } from "../api";
 import { tr } from "../i18n";
 import type { Store } from "./contract";
+import { captureAndSaveViewSession } from "./sessionRestore";
 import { jsonEq } from "./util";
 
 type Fields = Pick<
@@ -58,7 +59,8 @@ export const createPlaylistSlice: StateCreator<Store, [], [], Fields> = (set, ge
       await api.deletePlaylist(id);
       await get().refreshPlaylists();
       if (get().view === "playlist" && get().viewParam === id) {
-        set({ view: "liked" });
+        set({ view: "liked", viewParam: 0 });
+        captureAndSaveViewSession(get());
       }
       get().toast(tr("播放列表已删除", "Playlist deleted"), "success");
     } catch (e) {
@@ -75,7 +77,8 @@ export const createPlaylistSlice: StateCreator<Store, [], [], Fields> = (set, ge
         get().viewParam != null &&
         ids.includes(get().viewParam as number)
       ) {
-        set({ view: "liked" });
+        set({ view: "liked", viewParam: 0 });
+        captureAndSaveViewSession(get());
       }
       get().toast(
         tr(`已删除 ${ids.length} 个播放列表`, `Deleted ${ids.length} playlist${ids.length === 1 ? "" : "s"}`),

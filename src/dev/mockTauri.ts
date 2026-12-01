@@ -141,6 +141,8 @@ export function installMockTauri() {
           return null;
         case "get_app_info":
           return { version: "0.8.0", dataDir: "C:/dev-preview", platform: "windows" };
+        case "set_pending_start_ms":
+          return null;
         case "list_output_devices":
           return { devices: [{ name: "Speakers (Mock)", isDefault: true }], current: "Speakers (Mock)", preference: null };
         case "taskbar_lyrics_list_displays":

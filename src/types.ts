@@ -317,6 +317,8 @@ export interface PlayState extends TrackInfo {
   playing: boolean;
   /** 后端“开播代次”（每次换曲 +1），用于区分开播与暂停/恢复 */
   seq?: number;
+  /** 非零起播时的初始偏移位置（ms） */
+  startPos?: number;
 }
 
 /** 播放状态快照（含进度）：WebView 挂起恢复后前端主动拉取用 */
@@ -429,6 +431,8 @@ export interface SettingsPayload {
   wasapiExclusive: boolean;
   /** 界面语言：auto = 跟随系统（默认）；zh = 简体中文；en = English */
   language?: LanguagePref;
+  /** 后端退出时兜底记录的精确播放位置 JSON */
+  lastPlaybackPos?: string | null;
 }
 
 /** GitHub 最新 release 的更新信息（asset 为本平台安装包） */

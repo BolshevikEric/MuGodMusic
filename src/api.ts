@@ -404,6 +404,7 @@ export const api = {
   resume: () => invoke<void>("resume"),
   stop: () => invoke<void>("stop"),
   seek: (ms: number) => invoke<void>("seek", { ms }),
+  setPendingStartMs: (ms: number) => invoke<void>("set_pending_start_ms", { ms }),
   setVolume: (v: number) => invoke<void>("set_volume", { v }),
   setSpeed: (v: number) => invoke<void>("set_speed", { v }),
   setEq: (gains: number[], enabled: boolean) =>

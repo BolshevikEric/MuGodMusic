@@ -59,6 +59,9 @@ pub struct PlayState {
     /// "换曲开播"（进度归零）与"暂停/恢复"（保留进度）
     #[serde(default)]
     pub seq: u64,
+    /// 非零起播时的初始偏移位置（ms）：恢复进度续播时用于避免前端先闪回 0 再跳回原位置
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start_pos: Option<u64>,
 }
 
 /// 播放状态快照（含进度）：WebView 挂起恢复后前端主动拉取，
@@ -125,6 +128,8 @@ pub struct Engine {
     shared_broken: AtomicBool,
     /// 活跃的独占播放会话（共享模式播放时为 None）
     excl: RwLock<Option<wasapi_out::ExclusiveCtl>>,
+    /// 下一次 play_file 起播时直接跳转的毫秒偏移（重启恢复后点播从原进度无缝续播，一次性消费）
+    pending_start_ms: AtomicU64,
 }
 
 impl Engine {
@@ -189,11 +194,19 @@ impl Engine {
             fx: fx_shared,
             shared_broken: AtomicBool::new(false),
             excl: RwLock::new(None),
+            pending_start_ms: AtomicU64::new(0),
         })
     }
     // ---------- 播放 ----------
 
+    /// 设置下一次 play_file 起播时的起始位置（ms），一次性消费；0 = 从头播放
+    pub fn set_pending_start_ms(&self, ms: u64) {
+        self.pending_start_ms.store(ms, Ordering::Relaxed);
+    }
+
     pub fn play_file(&self, info: TrackInfo) -> Result<(), String> {
+        let raw_skip = self.pending_start_ms.swap(0, Ordering::Relaxed);
+        let skip_ms = clamp_skip_ms(raw_skip, info.duration_ms);
         *self.want_url.write() = None;
         // 本地/完整缓存播放：清除流式下载关联（若有）。
         // 边下边播起播也走本函数——此时流式关联正是这首，保留供读取器使用
@@ -208,7 +221,7 @@ impl Engine {
             }
         }
         if self.exclusive_enabled.load(Ordering::Relaxed) {
-            match self.start_exclusive(&info, 0) {
+            match self.start_exclusive(&info, skip_ms) {
                 Ok(()) => return Ok(()),
                 Err(e) => {
                     eprintln!("[engine] WASAPI 独占模式不可用，本次回退共享模式: {e}");
@@ -221,8 +234,8 @@ impl Engine {
             }
         }
         self.ensure_shared_output();
-        let src = self.open_current_source(&info.path, 0)?;
-        self.start(src, info)
+        let src = self.open_current_source(&info.path, skip_ms)?;
+        self.start_at(src, info, skip_ms)
     }
     /// 按当前曲目打开采样源：若该曲目正由流式下载供数（边下边播），
     /// 走阻塞式流读取器（读到下载前沿等待新数据），否则直接打开本地文件。
@@ -263,12 +276,16 @@ impl Engine {
         }
         open_playable_source(path, skip_ms)
     }
-    fn start<S>(&self, src: S, info: TrackInfo) -> Result<(), String>
+    fn start_at<S>(&self, src: S, info: TrackInfo, base_ms: u64) -> Result<(), String>
     where
         S: Source<Item = f32> + Send + 'static,
     {
-        let wrapped =
-            EqSource::new(src, self.eq.clone(), self.pos_ms.clone()).with_fx(self.fx.clone());
+        let wrapped = if base_ms > 0 {
+            EqSource::with_base(src, self.eq.clone(), self.pos_ms.clone(), base_ms as f64)
+                .with_fx(self.fx.clone())
+        } else {
+            EqSource::new(src, self.eq.clone(), self.pos_ms.clone()).with_fx(self.fx.clone())
+        };
         let diag_dur = wrapped.total_duration();
         // 仅调试构建打印诊断，release 下这两个值没有任何读者
         #[cfg(debug_assertions)]
@@ -294,8 +311,8 @@ impl Engine {
             sink.stop();
             *sink = new_sink;
         }
-        // 旧 sink 已停后再清零 pos_ms，避免旧 EqSource 最后一帧把 pos_ms 写回旧位置
-        self.pos_ms.store(0, Ordering::Relaxed);
+        // 旧 sink 已停后再设置起始 pos_ms，避免旧 EqSource 最后一帧把 pos_ms 写回旧位置
+        self.pos_ms.store(base_ms, Ordering::Relaxed);
         self.user_paused.store(false, Ordering::Relaxed);
         self.stopped.store(false, Ordering::Relaxed);
         *self.current.write() = Some(info.clone());
@@ -314,6 +331,7 @@ impl Engine {
                 playing: true,
                 info,
                 seq,
+                start_pos: (base_ms > 0).then_some(base_ms),
             },
         );
         Ok(())
@@ -589,7 +607,15 @@ impl Engine {
             let seq = self.play_seq.load(Ordering::Relaxed);
             let _ = self
                 .app
-                .emit("player://state", PlayState { playing, info, seq });
+                .emit(
+                    "player://state",
+                    PlayState {
+                        playing,
+                        info,
+                        seq,
+                        start_pos: None,
+                    },
+                );
         }
     }
 
@@ -619,6 +645,7 @@ impl Engine {
                 info,
                 playing,
                 seq: self.play_seq.load(Ordering::Relaxed),
+                start_pos: None,
             },
             pos: self.played_pos_ms(),
         })
@@ -705,6 +732,14 @@ fn open_playable_source(path: &str, skip_ms: u64) -> Result<Box<dyn rodio::Sourc
     ))
 }
 
+fn clamp_skip_ms(raw_skip: u64, duration_ms: u64) -> u64 {
+    if duration_ms > 500 && raw_skip >= duration_ms {
+        duration_ms.saturating_sub(500)
+    } else {
+        raw_skip
+    }
+}
+
 fn subtract_output_latency(pos_ms: u64, latency_ms: u64, speed: f32) -> u64 {
     let lead = (latency_ms as f64 * f64::from(speed.max(0.5))).round() as u64;
     pos_ms.saturating_sub(lead)
@@ -721,5 +756,15 @@ mod tests {
         assert_eq!(subtract_output_latency(1000, 65, 1.0), 935);
         assert_eq!(subtract_output_latency(1000, 65, 2.0), 870);
         assert_eq!(subtract_output_latency(1000, 65, 0.5), 967);
+    }
+
+    #[test]
+    fn clamp_skip_ms_stays_within_track_duration() {
+        assert_eq!(clamp_skip_ms(0, 200_000), 0);
+        assert_eq!(clamp_skip_ms(45_000, 200_000), 45_000);
+        assert_eq!(clamp_skip_ms(250_000, 200_000), 199_500);
+        assert_eq!(clamp_skip_ms(200_000, 200_000), 199_500);
+        // 未知总时长时原样保留起始偏移
+        assert_eq!(clamp_skip_ms(30_000, 0), 30_000);
     }
 }

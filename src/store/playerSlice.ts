@@ -5,11 +5,55 @@ import { tr } from "../i18n";
 import type { CurrentTrack, PlaylistEntryMeta, QueueItem } from "../types";
 import type { Store } from "./contract";
 import { capOnlineCache, pinnedIdsOf } from "./onlineCache";
+import { savePlaybackSessionNow } from "./sessionRestore";
 import { pushDesktopLyrics } from "./util";
 
 let playRequestGen = 0;
 let seekRequestGen = 0;
 let lyricsRequestGen = 0;
+
+/** 若当前曲目是从会话快照恢复的“暂停未加载”状态，点播时先下发目标起始偏移再起播 */
+function startRestoredPlayback(
+  get: () => Store,
+  set: (partial: Partial<Store> | ((s: Store) => Partial<Store>)) => void
+) {
+  const s = get();
+  const targetMs = Math.max(0, Math.round(s.pos));
+  let idx = Math.max(0, Math.min(s.queue.length - 1, s.qIndex));
+  if (!s.queue.length && s.current) {
+    const fallback: QueueItem | null =
+      s.current.kind === "track" && s.current.id != null
+        ? { kind: "track", id: s.current.id }
+        : s.current.kind === "netease" && s.current.nid != null
+          ? { kind: "netease", id: s.current.nid }
+          : s.current.kind === "qq" && s.current.qid
+            ? { kind: "qq", id: s.current.qid }
+            : s.current.kind === "kugou" && s.current.kgid
+              ? { kind: "kugou", id: s.current.kgid }
+              : (s.current.kind === "bilibili" || s.current.kind === "navidrome") && s.current.qid
+                ? { kind: s.current.kind, id: s.current.qid }
+                : s.current.kind === "url" && s.current.id != null
+                  ? { kind: "url", id: s.current.id }
+                  : null;
+    if (fallback) {
+      set({ queue: [fallback], qIndex: 0 });
+      idx = 0;
+    }
+  }
+  if (!get().queue.length) return;
+  set({ restoredUnloaded: false });
+  if (targetMs > 500) {
+    void api
+      .setPendingStartMs(targetMs)
+      .catch(() => {})
+      .finally(() => {
+        get().playQueueIndex(idx);
+      });
+  } else {
+    void api.setPendingStartMs(0).catch(() => {});
+    get().playQueueIndex(idx);
+  }
+}
 
 type Fields = Pick<
   Store,
@@ -17,6 +61,7 @@ type Fields = Pick<
   | "playing"
   | "pos"
   | "dur"
+  | "restoredUnloaded"
   | "playSeq"
   | "queue"
   | "qIndex"
@@ -176,6 +221,7 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
   playing: false,
   pos: 0,
   dur: 0,
+  restoredUnloaded: false,
   queueFinished: false,
   playSeq: 0,
   scrubbing: false,
@@ -253,7 +299,10 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
       failStreak: 0,
       failToastId: null,
       queueExtender: null,
+      restoredUnloaded: false,
     }));
+    void api.setPendingStartMs(0).catch(() => {});
+    savePlaybackSessionNow(get());
     api
       .playSource(s.id)
       .catch((e) => get().toast(tr(`播放音源失败：${e}`, `Failed to play source: ${e}`), "error"));
@@ -512,9 +561,14 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
     const { queue } = get();
     const item = queue[i];
     if (!item) return;
+    if (get().restoredUnloaded) {
+      set({ restoredUnloaded: false });
+      void api.setPendingStartMs(0).catch(() => {});
+    }
     const myPlayGen = ++playRequestGen;
     // 任何一次开播都解除“队列已播完”标记
     if (get().queueFinished) set({ queueFinished: false });
+    savePlaybackSessionNow(get());
 
     // 自动续页：播到队列最后一条时，若来源（搜索/在线榜单）还有下一页，
     // 后台加载并追加进队列——最后一首自然播完后无缝继续，代替人工点
@@ -561,6 +615,7 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
     const fail = (msg: string) => {
       // 用户已切到更新的曲目：忽略旧曲目的延迟失败，避免误跳新曲
       if (myPlayGen !== playRequestGen) return;
+      void api.setPendingStartMs(0).catch(() => {});
       const needRelogin =
         /登录已过期|请重新登录|未登录|session expired|not logged in|please log in|sign in/i.test(
           msg
@@ -759,7 +814,11 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
     }
   },
   togglePlay() {
-    const { current, queue, qIndex, tracks } = get();
+    const { current, queue, qIndex, tracks, restoredUnloaded } = get();
+    if (restoredUnloaded && current) {
+      startRestoredPlayback(get, set);
+      return;
+    }
     if (!current) {
       if (queue.length) {
         // qIndex=-1（当前播放项刚被删除）时 playQueueIndex(-1) 会静默
@@ -844,6 +903,12 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
   },
 
   seek(ms) {
+    if (get().restoredUnloaded) {
+      set({ pos: ms, scrubbing: false });
+      pushDesktopLyrics(get());
+      savePlaybackSessionNow(get());
+      return;
+    }
     const mySeekGen = ++seekRequestGen;
     // scrubbing 保持锁定直到本次后端 seek 完成（FLAC 重建耗时数百 ms）；
     // 若期间开始了新一轮拖动，旧请求的 finally 不会误解新锁
@@ -851,6 +916,7 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
     // 暂停中拖动进度条不会有后续 pos 事件帧（引擎只在播放中发）：
     // 主动推一帧，否则桌面歌词停在旧行不动
     pushDesktopLyrics(get());
+    savePlaybackSessionNow(get());
     api
       .seek(Math.round(ms))
       .catch((e) => get().toast(tr(`跳转失败：${e}`, `Seek failed: ${e}`), "error"))
@@ -943,19 +1009,23 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
 
   setRepeat(m) {
     set({ repeat: m });
+    savePlaybackSessionNow(get());
   },
 
   toggleShuffle() {
     set((s) => ({ shuffle: !s.shuffle }));
+    savePlaybackSessionNow(get());
   },
   addToQueue(item) {
     set((s) => ({ queue: [...s.queue, item] }));
+    savePlaybackSessionNow(get());
     get().toast(tr("已加入播放队列", "Added to queue"), "success");
   },
 
   addManyToQueue(items) {
     if (!items.length) return;
     set((s) => ({ queue: [...s.queue, ...items] }));
+    savePlaybackSessionNow(get());
     get().toast(
       tr(
         `已把 ${items.length} 首加入队列`,
@@ -971,6 +1041,7 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
       q.splice(s.qIndex + 1, 0, item);
       return { queue: q };
     });
+    savePlaybackSessionNow(get());
     get().toast(tr("将在当前曲目后播放", "Playing next"), "success");
   },
 
@@ -983,6 +1054,7 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
       if (i <= s.qIndex) qIndex = Math.max(-1, qIndex - 1);
       return { queue: q, qIndex };
     });
+    savePlaybackSessionNow(get());
   },
 
   clearQueue() {
@@ -992,6 +1064,7 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
       queue: keep.filter(Boolean),
       qIndex: 0,
     });
+    savePlaybackSessionNow(get());
     get().toast(tr("已清空播放队列（保留正在播放的曲目）", "Queue cleared (kept current track)"), "info");
   },
 
@@ -1111,8 +1184,10 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
     switch (action) {
       case "play":
         if (!s.playing) {
-          // 与 togglePlay 同语义：队列播完后的“播放”从第一首重开
-          if (s.queueFinished && s.queue.length) {
+          if (s.restoredUnloaded && s.current) {
+            startRestoredPlayback(get, set);
+          } else if (s.queueFinished && s.queue.length) {
+            // 与 togglePlay 同语义：队列播完后的“播放”从第一首重开
             s.playQueueIndex(0);
           } else {
             api.resume().catch(() => {});

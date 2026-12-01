@@ -22,6 +22,7 @@ import {
   X,
 } from "lucide-react";
 import { useStore } from "../store";
+import { consumePendingSourcesRestore } from "../store/sessionRestore";
 import { useI18n } from "../i18n";
 import { api } from "../api";
 import NavidromePanel from "./NavidromePanel";
@@ -206,6 +207,40 @@ export default function SourcesView() {
   // UP 空间请求代次：切排序/进合集/换空间会使在途旧响应作废，
   // 防止慢的旧响应覆盖新结果或把已退出的合集装回 UI
   const spaceGenRef = useRef(0);
+
+  // 若启动恢复后直接停留在 B 站 UP 主空间，挂载时自动重新加载一次该空间
+  useEffect(() => {
+    const restoreSpace = consumePendingSourcesRestore();
+    if (!restoreSpace || resultRef.current) return;
+    const gen = ++spaceGenRef.current;
+    setBiliBusy(true);
+    useStore
+      .getState()
+      .biliSpace(restoreSpace.mid, restoreSpace.order)
+      .then((r) => {
+        if (gen !== spaceGenRef.current) return;
+        setResult({
+          type: "space",
+          mid: r.mid,
+          name: r.name,
+          face: r.face,
+          fans: r.fans,
+          total: r.total,
+          order: restoreSpace.order,
+          rows: r.items,
+          pn: 1,
+          hasMore: r.hasMore,
+          loadingMore: false,
+          collections: r.collections,
+          activeCollection: null,
+        });
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (gen === spaceGenRef.current) setBiliBusy(false);
+      });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const canAdd = useMemo(() => /^https?:\/\//.test(url.trim()), [url]);
 

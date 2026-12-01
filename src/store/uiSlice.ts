@@ -29,6 +29,18 @@ import { loadFxPref, saveFxPref } from "../fx";
 import { detectSystemLang, normalizeLanguagePref, setLanguagePref, tr } from "../i18n";
 import type { PlayState, QueueItem, RepeatMode, ScanState } from "../types";
 import type { Store } from "./contract";
+import { capOnlineCache, pinnedIdsOf } from "./onlineCache";
+import {
+  captureAndSaveViewSession,
+  getOnlineSearchType,
+  loadSavedPlaybackSession,
+  loadSavedViewSession,
+  savePlaybackSessionNow,
+  setOnlineSearchType,
+  setPendingOnlineRestore,
+  setPendingSourcesRestore,
+  throttledSavePlaybackPos,
+} from "./sessionRestore";
 import { initMenubarLyrics, setMenubarLyricsEnabled, syncMenubarLyrics } from "./menubar";
 import { initTaskbarLyrics, setTaskbarLyricsEnabled, syncTaskbarLyrics } from "./taskbar";
 import { peekNextIdx } from "./playerSlice";
@@ -159,6 +171,7 @@ function applyPlayState(set: SetFn, get: GetFn, p: PlayState, posOverride?: numb
   // 合并单次 set()：避免一次切歌触发最多 4 轮订阅重渲染
   set((s) => {
     const patch: Partial<Store> = {
+      restoredUnloaded: false,
       ...(p.seq != null ? { playSeq: p.seq } : {}),
       ...(sameTrack
         ? {}
@@ -181,7 +194,7 @@ function applyPlayState(set: SetFn, get: GetFn, p: PlayState, posOverride?: numb
           }),
       playing: p.playing,
       dur: p.durationMs,
-      pos: posOverride != null ? posOverride : isFreshStart ? 0 : s.pos,
+      pos: posOverride != null ? posOverride : isFreshStart ? (p.startPos ?? 0) : s.pos,
     };
 
     if (isFreshStart && p.kind === "track" && p.id != null) {
@@ -223,6 +236,7 @@ function applyPlayState(set: SetFn, get: GetFn, p: PlayState, posOverride?: numb
   // 播放/暂停/停止的即时同步：暂停后 pos 事件停发，
   // 不在这里推一帧的话桌面歌词会一直按旧 playing 状态外推
   pushDesktopLyrics(get());
+  savePlaybackSessionNow(get());
 }
 
 /** 主动拉取后端播放状态快照（挂起恢复 / 引擎静默看门狗共用） */
@@ -384,6 +398,7 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => 
         set({ pos: p.pos, dur: p.dur > 0 ? p.dur : get().dur });
         // 桌面歌词跟随（250ms 一帧，歌词窗口自行插值当前行）
         pushDesktopLyrics(get());
+        throttledSavePlaybackPos(get());
       })
     );
 
@@ -603,15 +618,25 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => 
       })
     );
 
+    // 窗口卸载前补写最后一次页面与播放快照
+    const onBeforeUnload = () => {
+      const s = get();
+      captureAndSaveViewSession(s);
+      savePlaybackSessionNow(s);
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    unbinds.push(() => window.removeEventListener("beforeunload", onBeforeUnload));
+
     try {
       // 本地数据与登录态分离：任一在线 status 失败（cookie 损坏等）不该让
       // tracks/playlists 全空——此前 Promise.all 一损俱损，应用呈现“空资料库”
-      const [settings, tracks, folders, playlists, sources] = await Promise.all([
+      const [settings, tracks, folders, playlists, sources, livePlayState] = await Promise.all([
         api.getSettings(),
         api.listTracks(),
         api.listFolders(),
         api.listPlaylists(),
         api.listSources(),
+        api.getPlayState().catch(() => null),
       ]);
       const langPref = normalizeLanguagePref(settings.language);
       setLanguagePref(langPref);
@@ -626,6 +651,177 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => 
           api.kugouStatus().catch(() => ({ loggedIn: false, nickname: "" })),
         ]
       );
+
+      // 计算要恢复的上次页面与进阶子视图上下文（在 ready=true 前原子应用，无闪烁）
+      const viewPatch: Partial<Store> = {};
+      if (get().restoreView) {
+        const savedView = loadSavedViewSession();
+        if (savedView) {
+          let nextView = savedView.view;
+          let nextParam = savedView.viewParam;
+          if (nextView === "playlist" && !playlists.some((p) => p.id === nextParam)) {
+            nextView = "liked";
+            nextParam = 0;
+          } else if (
+            (nextView === "artist" || nextView === "album") &&
+            !savedView.detailName?.trim()
+          ) {
+            nextView = "liked";
+            nextParam = 0;
+          }
+          viewPatch.view = nextView;
+          viewPatch.viewParam = nextParam;
+          viewPatch.detailName = savedView.detailName ?? "";
+          viewPatch.detailSource = savedView.detailSource ?? null;
+          viewPatch.viewHistory = savedView.viewHistory ?? [];
+          if (savedView.sourcesTab) {
+            viewPatch.sourcesTab = savedView.sourcesTab;
+          }
+          if (savedView.onlineSearchType) {
+            setOnlineSearchType("netease", savedView.onlineSearchType.netease ?? "track");
+            setOnlineSearchType("qq", savedView.onlineSearchType.qq ?? "track");
+          }
+          if (savedView.onlineLastKw) {
+            viewPatch.lastKw = {
+              netease: savedView.onlineLastKw.netease ?? "",
+              qq: savedView.onlineLastKw.qq ?? "",
+              kugou: savedView.onlineLastKw.kugou ?? "",
+            };
+          }
+          if (nextView === "netease" || nextView === "qq" || nextView === "kugou") {
+            setPendingOnlineRestore(nextView, {
+              source: nextView,
+              searchType: getOnlineSearchType(nextView),
+              kw: savedView.onlineLastKw?.[nextView] ?? "",
+              rec: savedView.onlineRecCtx?.[nextView] ?? null,
+            });
+          } else if (
+            nextView === "sources" &&
+            (savedView.sourcesTab ?? "bilibili") === "bilibili" &&
+            savedView.biliSpaceCtx
+          ) {
+            setPendingSourcesRestore(savedView.biliSpaceCtx);
+          }
+        }
+      }
+
+      // 计算要恢复的上次播放队列与进度（引擎已有在播状态时以引擎为准）
+      const playbackPatch: Partial<Store> = {};
+      let restoredLyricKey: string | null = null;
+      if (!livePlayState && get().restorePlayback) {
+        const savedPb = loadSavedPlaybackSession(settings.lastPlaybackPos);
+        if (savedPb) {
+          const validTrackIds = new Set(tracks.map((t) => t.id));
+          const validSourceIds = new Set(sources.map((s) => s.id));
+          const filteredQueue = savedPb.queue.filter((q) => {
+            if (q.kind === "track") return validTrackIds.has(q.id);
+            if (q.kind === "url") return validSourceIds.has(q.id);
+            return true;
+          });
+          if (savedPb.onlineMeta?.netease) {
+            playbackPatch.neteaseCache = capOnlineCache(
+              "netease",
+              { ...get().neteaseCache, ...savedPb.onlineMeta.netease },
+              get().neteaseCache,
+              pinnedIdsOf("netease", { queue: filteredQueue, likedOnline: get().likedOnline })
+            );
+          }
+          if (savedPb.onlineMeta?.qq) {
+            playbackPatch.qqCache = capOnlineCache(
+              "qq",
+              { ...get().qqCache, ...savedPb.onlineMeta.qq },
+              get().qqCache,
+              pinnedIdsOf("qq", { queue: filteredQueue, likedOnline: get().likedOnline })
+            );
+          }
+          if (savedPb.onlineMeta?.kugou) {
+            playbackPatch.kugouCache = capOnlineCache(
+              "kugou",
+              { ...get().kugouCache, ...savedPb.onlineMeta.kugou },
+              get().kugouCache,
+              pinnedIdsOf("kugou", { queue: filteredQueue, likedOnline: get().likedOnline })
+            );
+          }
+          if (savedPb.onlineMeta?.bili) {
+            playbackPatch.biliCache = capOnlineCache(
+              "bili",
+              { ...get().biliCache, ...savedPb.onlineMeta.bili },
+              get().biliCache,
+              pinnedIdsOf("bilibili", { queue: filteredQueue, likedOnline: get().likedOnline })
+            );
+          }
+          if (savedPb.onlineMeta?.nd) {
+            playbackPatch.ndCache = capOnlineCache(
+              "nd",
+              { ...get().ndCache, ...savedPb.onlineMeta.nd },
+              get().ndCache,
+              pinnedIdsOf("navidrome", { queue: filteredQueue, likedOnline: get().likedOnline })
+            );
+          }
+
+          let restoredCurrent = savedPb.current;
+          if (restoredCurrent?.kind === "track" && restoredCurrent.id != null) {
+            const found = tracks.find((t) => t.id === restoredCurrent!.id);
+            if (!found) {
+              restoredCurrent = null;
+            } else {
+              restoredCurrent = { ...restoredCurrent, liked: found.liked };
+            }
+          } else if (
+            restoredCurrent?.kind === "url" &&
+            restoredCurrent.id != null &&
+            !validSourceIds.has(restoredCurrent.id)
+          ) {
+            restoredCurrent = null;
+          }
+
+          let nextQIdx = savedPb.qIndex;
+          if (restoredCurrent && filteredQueue.length) {
+            const matchIdx = filteredQueue.findIndex((q) => {
+              if (q.kind !== restoredCurrent!.kind) return false;
+              if (q.kind === "track" || q.kind === "url") return q.id === restoredCurrent!.id;
+              if (q.kind === "netease") return q.id === restoredCurrent!.nid;
+              if (q.kind === "qq" || q.kind === "bilibili" || q.kind === "navidrome") {
+                return q.id === restoredCurrent!.qid;
+              }
+              return q.id === restoredCurrent!.kgid;
+            });
+            nextQIdx =
+              matchIdx >= 0 ? matchIdx : Math.max(0, Math.min(filteredQueue.length - 1, nextQIdx));
+          } else {
+            nextQIdx = Math.max(0, Math.min(Math.max(0, filteredQueue.length - 1), nextQIdx));
+          }
+
+          playbackPatch.queue = filteredQueue;
+          playbackPatch.qIndex = nextQIdx;
+          playbackPatch.repeat = savedPb.repeat;
+          playbackPatch.shuffle = savedPb.shuffle;
+          if (restoredCurrent) {
+            playbackPatch.current = restoredCurrent;
+            playbackPatch.playing = false;
+            playbackPatch.pos = savedPb.pos;
+            playbackPatch.dur = savedPb.dur || restoredCurrent.durationMs;
+            playbackPatch.queueFinished = savedPb.queueFinished;
+            playbackPatch.playingSourceId = savedPb.playingSourceId;
+            playbackPatch.restoredUnloaded = true;
+            restoredLyricKey =
+              restoredCurrent.kind === "track" && restoredCurrent.id != null
+                ? `track-${restoredCurrent.id}`
+                : restoredCurrent.kind === "netease" && restoredCurrent.nid != null
+                  ? `net-${restoredCurrent.nid}`
+                  : restoredCurrent.kind === "qq" && restoredCurrent.qid != null
+                    ? `qq-${restoredCurrent.qid}`
+                    : restoredCurrent.kind === "kugou" && restoredCurrent.kgid != null
+                      ? `kug-${restoredCurrent.kgid}`
+                      : restoredCurrent.kind === "bilibili" && restoredCurrent.qid != null
+                        ? `bili-${restoredCurrent.qid}`
+                        : restoredCurrent.kind === "navidrome" && restoredCurrent.qid != null
+                          ? `nd-${restoredCurrent.qid}`
+                          : null;
+          }
+        }
+      }
+
       set({
         theme: loadTheme(),
         uiTheme: loadUiTheme(),
@@ -658,8 +854,19 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => 
         autoUpdate: settings.autoUpdate ?? true,
         wasapiExclusive: settings.wasapiExclusive ?? false,
         cacheLimit: settings.cacheLimit ?? 2 * 1024 * 1024 * 1024,
+        ...viewPatch,
+        ...playbackPatch,
         ready: true,
       });
+      if (livePlayState) {
+        applyPlayState(set, get, livePlayState, livePlayState.pos);
+      } else if (restoredLyricKey) {
+        void get().loadLyricsByKey(restoredLyricKey);
+        pushDesktopLyrics(get());
+      }
+      if (get().restoreView) {
+        captureAndSaveViewSession(get());
+      }
       get().refreshCacheBytes();
       if (neteaseStatus.loggedIn) get().neteaseSyncLikes();
       get().refreshLikedOnline();
@@ -699,10 +906,12 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => 
 
   setView(v, param = 0) {
     set({ view: v, viewParam: param, search: "" });
+    captureAndSaveViewSession(get());
   },
 
   setOnlineRec(source, rec) {
     set((s) => ({ onlineRec: { ...s.onlineRec, [source]: rec } }));
+    captureAndSaveViewSession(get());
   },
 
   pushOnlineNav(source, snap) {
@@ -730,6 +939,7 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => 
 
   setLastKw(source, kw) {
     set((s) => ({ lastKw: { ...s.lastKw, [source]: kw } }));
+    captureAndSaveViewSession(get());
   },
 
   openDetailPage(kind, name, source) {
@@ -762,6 +972,7 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => 
         { view: s.view, viewParam: s.viewParam, detailName: s.detailName },
       ],
     }));
+    captureAndSaveViewSession(get());
   },
 
   popDetailPage() {
@@ -775,6 +986,7 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => 
         viewHistory: s.viewHistory.slice(0, -1),
       };
     });
+    captureAndSaveViewSession(get());
   },
 
   setSearch(s) {
@@ -1079,9 +1291,11 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => 
     } else {
       set({ sourcesResult: r });
     }
+    captureAndSaveViewSession(get());
   },
 
   setSourcesTab(t) {
     set({ sourcesTab: t });
+    captureAndSaveViewSession(get());
   },
 });

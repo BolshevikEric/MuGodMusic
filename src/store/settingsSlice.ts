@@ -3,6 +3,14 @@ import type { StateCreator } from "zustand";
 import { api } from "../api";
 import { detectSystemLang, setLanguagePref, tr } from "../i18n";
 import type { Store } from "./contract";
+import {
+  captureAndSaveViewSession,
+  loadRestorePlaybackPref,
+  loadRestoreViewPref,
+  savePlaybackSessionNow,
+  saveRestorePlaybackPref,
+  saveRestoreViewPref,
+} from "./sessionRestore";
 
 type Fields = Pick<
   Store,
@@ -12,6 +20,8 @@ type Fields = Pick<
   | "closeAction"
   | "language"
   | "autoUpdate"
+  | "restoreView"
+  | "restorePlayback"
   | "wasapiExclusive"
   | "cacheLimit"
   | "cacheBytes"
@@ -19,6 +29,8 @@ type Fields = Pick<
   | "setCloseAction"
   | "setLanguage"
   | "setAutoUpdate"
+  | "setRestoreView"
+  | "setRestorePlayback"
   | "setWasapiExclusive"
   | "setCacheLimit"
   | "refreshCacheBytes"
@@ -31,6 +43,8 @@ export const createSettingsSlice: StateCreator<Store, [], [], Fields> = (set, ge
   closeAction: "tray",
   language: "auto",
   autoUpdate: true,
+  restoreView: loadRestoreViewPref(),
+  restorePlayback: loadRestorePlaybackPref(),
   wasapiExclusive: false,
   cacheLimit: 2 * 1024 * 1024 * 1024,
   cacheBytes: null,
@@ -117,6 +131,18 @@ export const createSettingsSlice: StateCreator<Store, [], [], Fields> = (set, ge
       set({ autoUpdate: prev });
       get().toast(String(e), "error");
     });
+  },
+
+  setRestoreView(enabled) {
+    set({ restoreView: enabled });
+    saveRestoreViewPref(enabled);
+    if (enabled) captureAndSaveViewSession(get());
+  },
+
+  setRestorePlayback(enabled) {
+    set({ restorePlayback: enabled });
+    saveRestorePlaybackPref(enabled);
+    if (enabled) savePlaybackSessionNow(get());
   },
 
   setWasapiExclusive(enabled) {

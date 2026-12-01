@@ -160,6 +160,8 @@ pub struct SettingsPayload {
     pub wasapi_exclusive: bool,
     /// 界面语言：auto（自动检测系统语言）| zh | en
     pub language: String,
+    /// 后端退出时兜底记录的精确播放进度 JSON（托盘直接退出等场景下补齐最后几秒）
+    pub last_playback_pos: Option<String>,
 }
 
 #[derive(Serialize, Clone, Debug)]

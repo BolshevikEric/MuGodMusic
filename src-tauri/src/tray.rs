@@ -193,7 +193,10 @@ pub(crate) fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
             "pp" => media_control(app, "toggle", None),
             "prev" => media_control(app, "prev", None),
             "next" => media_control(app, "next", None),
-            "quit" => app.exit(0),
+            "quit" => {
+                crate::persist_playback_pos_on_exit(app);
+                app.exit(0);
+            }
             _ => {}
         })
         .on_tray_icon_event(|tray, ev| {

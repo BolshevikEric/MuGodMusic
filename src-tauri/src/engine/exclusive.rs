@@ -110,6 +110,7 @@ impl Engine {
                         playing: !initial_paused,
                         info,
                         seq,
+                        start_pos: (skip_ms > 0).then_some(skip_ms),
                     },
                 );
             } else {

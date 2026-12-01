@@ -155,6 +155,12 @@ export interface Store {
   language: import("../types").LanguagePref;
   /** 启动时自动检查 GitHub 更新（默认开启） */
   autoUpdate: boolean;
+  /** 重启时记住并恢复上次页面与子视图上下文（默认开启） */
+  restoreView: boolean;
+  /** 重启时记住并恢复上次曲目、播放队列与进度位置（默认开启） */
+  restorePlayback: boolean;
+  /** 当前展示的是重启恢复出来的曲目与进度，后端引擎尚未加载音频 */
+  restoredUnloaded: boolean;
   /** WASAPI 独占模式（默认关闭；切换后下一首生效） */
   wasapiExclusive: boolean;
   /** 音源缓存上限（字节），0 = 不限制 */
@@ -411,6 +417,8 @@ export interface Store {
   setCloseAction(a: "tray" | "exit"): void;
   setLanguage(lang: import("../types").LanguagePref): void;
   setAutoUpdate(enabled: boolean): void;
+  setRestoreView(enabled: boolean): void;
+  setRestorePlayback(enabled: boolean): void;
   setWasapiExclusive(enabled: boolean): void;
   setCacheLimit(bytes: number): void;
   refreshCacheBytes(): Promise<void>;

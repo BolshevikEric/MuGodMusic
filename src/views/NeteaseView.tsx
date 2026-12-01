@@ -21,6 +21,12 @@ import {
 } from "lucide-react";
 import { useStore } from "../store";
 import { capOnlineCache, pinnedIdsOf } from "../store/onlineCache";
+import {
+  captureAndSaveViewSession,
+  consumePendingOnlineRestore,
+  getOnlineSearchType,
+  setOnlineSearchType,
+} from "../store/sessionRestore";
 import { useI18n } from "../i18n";
 import { api } from "../api";
 import { useVirtualWindow } from "../hooks/useVirtualWindow";
@@ -50,12 +56,6 @@ import {
   type Source,
 } from "./online/shared";
 
-
-const savedSearchType: Record<Source, OnlineSearchType> = {
-  netease: "track",
-  qq: "track",
-  kugou: "track",
-};
 
 function formatPlayCount(n: number): string {
   if (!n || n <= 0) return "0";
@@ -159,11 +159,12 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
 
   const [kw, setKw] = useState(useStore.getState().lastKw[source] ?? "");
   const [searchType, setSearchTypeState] = useState<OnlineSearchType>(() =>
-    source === "kugou" ? "track" : savedSearchType[source]
+    getOnlineSearchType(source)
   );
   const setSearchType = (next: OnlineSearchType) => {
-    savedSearchType[source] = next;
-    setSearchTypeState(next);
+    setOnlineSearchType(source, next);
+    setSearchTypeState(getOnlineSearchType(source));
+    captureAndSaveViewSession(useStore.getState());
   };
   const activeSearchType: OnlineSearchType = source === "kugou" ? "track" : searchType;
   const [resolvingLink, setResolvingLink] = useState(false);
@@ -262,7 +263,60 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
   // 「跳转歌手/专辑页 → 返回」的还原链（此前正是这个自毁导致无法返回）
   useEffect(() => {
     setKw(useStore.getState().lastKw[source] ?? "");
-    setSearchTypeState(source === "kugou" ? "track" : savedSearchType[source]);
+    setSearchTypeState(getOnlineSearchType(source));
+
+    const restore = consumePendingOnlineRestore(source);
+    if (restore) {
+      setOnlineSearchType(source, restore.searchType);
+      setSearchTypeState(getOnlineSearchType(source));
+      if (restore.kw) {
+        setKw(restore.kw);
+      }
+      const rCtx = restore.rec;
+      if (rCtx) {
+        if (rCtx.origin === "playlist" && rCtx.playlistId != null) {
+          if (source === "netease" || source === "qq") {
+            void openPlaylistDetail(
+              source,
+              Number(rCtx.playlistId),
+              { title: rCtx.title, cover: rCtx.cover, subtitle: rCtx.subtitle },
+              true
+            );
+          } else if (source === "kugou") {
+            const gen = ++recGenRef.current;
+            setRecLoading(true);
+            api
+              .kugouPlaylistTracks(String(rCtx.playlistId))
+              .then((res) => {
+                if (gen !== recGenRef.current) return;
+                const next: OnlineRecState = {
+                  origin: "playlist",
+                  title: rCtx.title,
+                  cover: rCtx.cover,
+                  subtitle: rCtx.subtitle,
+                  playlistId: String(rCtx.playlistId),
+                  kugou: res.songs,
+                };
+                cacheRecSongs(next);
+                setRec(next);
+              })
+              .catch(() => {})
+              .finally(() => {
+                if (gen === recGenRef.current) setRecLoading(false);
+              });
+          }
+        } else if (rCtx.origin === "top" && rCtx.topId != null) {
+          void loadToplist({ id: rCtx.topId, name: rCtx.title, cover: rCtx.cover });
+        } else if (rCtx.origin === "daily" && source === "netease" && useStore.getState().neteaseLoggedIn) {
+          void loadNeteaseFeed("daily", () => api.neteaseDailyRecommend());
+        } else if (rCtx.origin === "fm" && source === "netease" && useStore.getState().neteaseLoggedIn) {
+          void loadNeteaseFeed("fm", () => api.neteasePersonalFm());
+        }
+      } else if (restore.kw.trim() && !looksLikePlaylistLink(restore.kw)) {
+        runSearchByType(restore.kw.trim(), restore.searchType);
+      }
+    }
+
     if (!recommendable) return;
     let dead = false;
     (async () => {
@@ -546,7 +600,8 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
   const openPlaylistDetail = async (
     targetSource: "netease" | "qq",
     pid: number,
-    preview?: { title?: string; cover?: string; subtitle?: string }
+    preview?: { title?: string; cover?: string; subtitle?: string },
+    skipNavPush = false
   ) => {
     if (targetSource !== source) {
       setResolvingLink(true);
@@ -588,7 +643,7 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
             qq: r.songs,
           });
         }
-        savedSearchType[targetSource] = "playlist";
+        setOnlineSearchType(targetSource, "playlist");
         useStore.getState().setView(targetSource);
       } catch (e) {
         toast(String(e), "error");
@@ -599,7 +654,7 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
     }
 
     const gen = ++recGenRef.current;
-    pushNav();
+    if (!skipNavPush) pushNav();
     setSel(new Set());
     setBatchMode(false);
     setRecLoading(true);
