@@ -92,6 +92,67 @@ function buildUnsungClipPath(ratio: number, vertical: boolean): string {
   return vertical ? `inset(${pct}% 0 0 0)` : `inset(0 0 0 ${pct}%)`;
 }
 
+/** 根据演唱进度计算长句平滑跟随偏移（保持高亮区域处于视口中央） */
+function calcFollowOffset(ratio: number, contentSize: number, viewportSize: number): number {
+  const overflow = contentSize - viewportSize;
+  if (overflow <= 1 || viewportSize <= 0) return 0;
+  const highlight = Math.max(0, Math.min(1, ratio)) * contentSize;
+  return Math.max(-overflow, Math.min(0, -(highlight - viewportSize / 2)));
+}
+
+/** 根据当前滚动位置生成柔和的边缘羽化遮罩（仅在发生遮挡的一侧启用） */
+function edgeFadeMask(
+  offset: number,
+  overflow: number,
+  vertical: boolean
+): string {
+  if (overflow <= 1) return "";
+  const lead = offset < -2 ? "16px" : "0px";
+  const trail = offset > -(overflow - 2) ? "18px" : "0px";
+  if (lead === "0px" && trail === "0px") return "";
+  const dir = vertical ? "to bottom" : "to right";
+  return `linear-gradient(${dir}, transparent 0, #000 ${lead}, #000 calc(100% - ${trail}), transparent 100%)`;
+}
+
+function applyTrackFollow(
+  trackEl: HTMLElement | null,
+  viewportEl: HTMLElement | null,
+  ratio: number,
+  contentSize: number,
+  viewportSize: number,
+  vertical: boolean
+): void {
+  if (!trackEl) return;
+  const overflow = Math.max(0, contentSize - viewportSize);
+  const offset = calcFollowOffset(ratio, contentSize, viewportSize);
+  const nextTransform =
+    overflow <= 1
+      ? "translate3d(0px, 0px, 0px)"
+      : vertical
+        ? `translate3d(0px, ${offset.toFixed(1)}px, 0px)`
+        : `translate3d(${offset.toFixed(1)}px, 0px, 0px)`;
+  if (trackEl.style.transform !== nextTransform) {
+    trackEl.style.transform = nextTransform;
+  }
+  if (viewportEl) {
+    const mask = edgeFadeMask(offset, overflow, vertical);
+    if (viewportEl.dataset.edgeMask !== mask) {
+      viewportEl.dataset.edgeMask = mask;
+      viewportEl.style.maskImage = mask;
+      (viewportEl.style as CSSStyleDeclaration & { webkitMaskImage: string }).webkitMaskImage = mask;
+    }
+  }
+}
+
+/** 单行辅助文字按可用宽度估算适配字号（尽量整句展示避免截断） */
+function fitTextFont(text: string, baseFont: number, minFont: number, availW: number): number {
+  if (!text || availW <= 0) return baseFont;
+  const units = estimateLyricWidth(text);
+  const estWidth = units * baseFont * 0.58;
+  if (estWidth <= availW) return baseFont;
+  return Math.max(minFont, Math.floor(baseFont * (availW / estWidth)));
+}
+
 function DesktopLyrics() {
   const { lang, tr } = useI18n();
   const [data, setData] = useState<PushPayload>(() => ({
@@ -124,6 +185,18 @@ function DesktopLyrics() {
   const activeIdxRef = useRef(-1);
   const sungLayerRef = useRef<HTMLDivElement>(null);
   const unsungLayerRef = useRef<HTMLDivElement>(null);
+  const mainViewportRef = useRef<HTMLDivElement>(null);
+  const mainTrackRef = useRef<HTMLDivElement>(null);
+  const transViewportRef = useRef<HTMLDivElement>(null);
+  const transTrackRef = useRef<HTMLDivElement>(null);
+  const mainOverflowRef = useRef({ contentSize: 0, viewportSize: 0 });
+  const transOverflowRef = useRef({ contentSize: 0, viewportSize: 0 });
+  const [isMainOverflow, setIsMainOverflow] = useState(false);
+  const [isTransOverflow, setIsTransOverflow] = useState(false);
+  const [fittedMain, setFittedMain] = useState<{ key: string; font: number }>({
+    key: "",
+    font: 0,
+  });
   const cardRef = useRef<HTMLDivElement>(null);
   const prevIdxRef = useRef(-1);
   const prevLinesRef = useRef<LyricLine[]>([]);
@@ -185,6 +258,24 @@ function DesktopLyrics() {
     }
     if (unsungLayerRef.current) {
       unsungLayerRef.current.style.clipPath = buildUnsungClipPath(ratio, isVertical);
+    }
+    applyTrackFollow(
+      mainTrackRef.current,
+      mainViewportRef.current,
+      ratio,
+      mainOverflowRef.current.contentSize,
+      mainOverflowRef.current.viewportSize,
+      isVertical
+    );
+    if (!isVertical) {
+      applyTrackFollow(
+        transTrackRef.current,
+        transViewportRef.current,
+        ratio,
+        transOverflowRef.current.contentSize,
+        transOverflowRef.current.viewportSize,
+        false
+      );
     }
   }, []);
 
@@ -380,15 +471,17 @@ function DesktopLyrics() {
       ? syncedLines[activeIdx + 1]
       : null;
 
-  // 字号随窗口宽度等比缩放 * 用户自定义倍率；长句自动折减防截断
+  // 字号随窗口宽度等比缩放 * 用户自定义倍率；长句先实测真实像素微缩至清晰下限，仍超长则随演唱进度平移展示
+  const isVerticalMode = cfg.mode === "vertical";
   const baseScale = Math.max(0.6, Math.min(2, winW / 800)) * cfg.fontScale;
-  const lineUnits = active ? estimateLyricWidth(active.text) : 0;
-  const maxUnits = Math.max(12, (winW - 48) / (32 * baseScale * 0.55));
-  const fitScale =
-    cfg.mode === "vertical" || lineUnits <= maxUnits
-      ? 1
-      : Math.max(0.5, maxUnits / lineUnits);
-  const mainFont = Math.round(32 * baseScale * fitScale);
+  const baseMainFont = Math.round(32 * baseScale);
+  const minMainFont = Math.min(baseMainFont, Math.max(15, Math.round(baseMainFont * 0.62)));
+  const availW = Math.max(180, Math.floor(winW - 68));
+  const vertViewportH = Math.max(140, Math.min(480, Math.max(Math.floor(winH - 76), 384)));
+  const activeText = active?.text ?? "";
+  const measureKey = `${cfg.mode}|${activeText}|${availW}|${vertViewportH}|${baseMainFont}|${cfg.fontWeight}|${cfg.fontFamily}|${cfg.outline}|${cfg.strokeWidth}`;
+  const mainFont = fittedMain.key === measureKey ? fittedMain.font : baseMainFont;
+
   const nextFont = Math.max(12, Math.round(15 * baseScale));
   // 三行滚动模式：槽位高与 1/3 行字号保持整首稳定一致，不随句长抖动
   const sideFont = Math.max(13, Math.round(18 * baseScale));
@@ -400,6 +493,63 @@ function DesktopLyrics() {
   const hasScrollTrans = Boolean(cfg.mode === "scroll" && cfg.showSecondary && active?.trans);
   const mainSlotH = fixedMainLineH + (hasScrollTrans ? 2 + transLineH : 0);
   const scrollViewportH = sideLineH + cfg.lineGap + mainSlotH + cfg.lineGap + sideLineH;
+
+  // 实测主行（与三行模式翻译行）真实渲染宽高：优先在清晰字号范围内微缩铺满，超限时记录溢出量供随播滚动
+  useLayoutEffect(() => {
+    const track = mainTrackRef.current;
+    if (!data.synced || !activeText || !track) {
+      mainOverflowRef.current = { contentSize: 0, viewportSize: 0 };
+      transOverflowRef.current = { contentSize: 0, viewportSize: 0 };
+      setIsMainOverflow((prev) => (prev ? false : prev));
+      return;
+    }
+
+    const contentSize = isVerticalMode ? track.scrollHeight : track.scrollWidth;
+    const viewportSize = isVerticalMode ? vertViewportH : availW;
+
+    if (contentSize > viewportSize + 1 && mainFont > minMainFont) {
+      const nextFont = Math.max(
+        minMainFont,
+        Math.min(mainFont - 1, Math.floor(mainFont * (viewportSize / contentSize) * 0.98))
+      );
+      if (nextFont < mainFont) {
+        setFittedMain({ key: measureKey, font: nextFont });
+        return;
+      }
+    }
+
+    mainOverflowRef.current = { contentSize, viewportSize };
+    const overflowNow = contentSize - viewportSize > 1;
+    setIsMainOverflow((prev) => (prev !== overflowNow ? overflowNow : prev));
+
+    if (!isVerticalMode && transTrackRef.current) {
+      const transW = transTrackRef.current.scrollWidth;
+      transOverflowRef.current = {
+        contentSize: transW,
+        viewportSize: availW,
+      };
+      const transOver = transW - availW > 1;
+      setIsTransOverflow((prev) => (prev !== transOver ? transOver : prev));
+    } else {
+      transOverflowRef.current = { contentSize: 0, viewportSize: 0 };
+      setIsTransOverflow((prev) => (prev ? false : prev));
+    }
+
+    syncLyricFrame();
+  }, [
+    data.synced,
+    activeIdx,
+    activeText,
+    active?.trans,
+    isVerticalMode,
+    availW,
+    vertViewportH,
+    mainFont,
+    minMainFont,
+    measureKey,
+    hasScrollTrans,
+    syncLyricFrame,
+  ]);
 
   // 若当前卡片内容 + 悬浮工具栏超过窗口高度，自动撑高透明窗口防止裁剪
   useLayoutEffect(() => {
@@ -413,7 +563,22 @@ function DesktopLyrics() {
         )
         .catch(() => {});
     }
-  }, [winH, winW, cfg.mode, cfg.fontScale, cfg.lineGap, cfg.showSecondary, activeIdx, scrollViewportH]);
+  }, [
+    winH,
+    winW,
+    cfg.mode,
+    cfg.fontScale,
+    cfg.lineGap,
+    cfg.showSecondary,
+    activeIdx,
+    mainFont,
+    active?.text,
+    active?.trans,
+    next?.text,
+    data.title,
+    data.artist,
+    scrollViewportH,
+  ]);
 
   const headerText =
     data.title && data.artist
@@ -523,6 +688,10 @@ function DesktopLyrics() {
   const scrollOrigin =
     cfg.align === "left" ? "left center" : cfg.align === "right" ? "right center" : "center center";
 
+  const strokePad = cfg.outline === "stroke" ? Math.ceil(cfg.strokeWidth / 2) + 2 : 2;
+  const fullCardWidth =
+    !isVerticalMode && Boolean(data.synced && active) && (cfg.mode === "scroll" || isMainOverflow);
+
   const sideTextStyle: React.CSSProperties = {
     fontSize: sideFont,
     fontWeight: sideWeight,
@@ -531,6 +700,86 @@ function DesktopLyrics() {
     textShadow: textShadowStyle,
     ...strokeCss,
   };
+
+  const renderMainLyricViewport = (lineText: string) => {
+    const lineCss: React.CSSProperties = {
+      fontSize: mainFont,
+      fontWeight: cfg.fontWeight,
+      letterSpacing: "0.02em",
+      lineHeight: 1.25,
+      paddingInline: isVerticalMode ? undefined : strokePad,
+      paddingBlock: isVerticalMode ? strokePad : undefined,
+      ...strokeCss,
+    };
+    return (
+      <div
+        ref={mainViewportRef}
+        className={`relative max-w-full overflow-hidden ${
+          isMainOverflow && !isVerticalMode ? "w-full" : ""
+        }`}
+        style={{
+          writingMode: isVerticalMode ? "vertical-rl" : undefined,
+          maxHeight: isVerticalMode ? `${vertViewportH}px` : undefined,
+          textAlign: isMainOverflow ? "left" : undefined,
+          textShadow: textShadowStyle,
+        }}
+      >
+        <div
+          ref={mainTrackRef}
+          className="relative inline-block align-top"
+          style={{
+            width: isVerticalMode ? undefined : "max-content",
+            height: isVerticalMode ? "max-content" : undefined,
+            willChange: "transform",
+          }}
+        >
+          <div
+            ref={unsungLayerRef}
+            className="whitespace-nowrap"
+            style={{
+              ...lineCss,
+              color: cfg.colors.unsung,
+              clipPath: buildUnsungClipPath(0, isVerticalMode),
+            }}
+          >
+            {lineText}
+          </div>
+          <div
+            ref={sungLayerRef}
+            className="absolute inset-0 pointer-events-none"
+            style={{ clipPath: buildClipPath(0, isVerticalMode) }}
+            aria-hidden
+          >
+            <div
+              className="whitespace-nowrap"
+              style={{
+                ...lineCss,
+                color: cfg.colors.sung,
+              }}
+            >
+              {lineText}
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  const compactSubText =
+    cfg.mode !== "vertical" && cfg.showSecondary ? active?.trans || next?.text || "" : "";
+  const compactSubFont = fitTextFont(
+    compactSubText,
+    nextFont,
+    Math.max(11, Math.round(nextFont * 0.8)),
+    availW
+  );
+  const headerBaseFont = Math.round(24 * baseScale);
+  const headerFont = fitTextFont(
+    headerText,
+    headerBaseFont,
+    Math.max(14, Math.round(headerBaseFont * 0.72)),
+    availW
+  );
 
   const toolbarEl = showToolbar ? (
     <div
@@ -650,7 +899,7 @@ function DesktopLyrics() {
       >
         <div
           className={`relative flex flex-col items-center self-center max-w-full px-3 ${
-            cfg.mode === "scroll" && data.synced && active ? "w-full" : "w-fit"
+            fullCardWidth ? "w-full" : "w-fit"
           }`}
         >
           {!nearTop && toolbarEl}
@@ -658,7 +907,7 @@ function DesktopLyrics() {
           <div
             ref={cardRef}
             className={`flex flex-col px-5 py-2 pointer-events-none transition-[background-color,border-color,box-shadow,opacity] duration-300 max-w-full ${
-              cfg.mode === "scroll" && data.synced && active ? "w-full" : ""
+              fullCardWidth ? "w-full" : ""
             } ${isMinimal ? "rounded-xl" : "rounded-2xl"} ${alignCls}`}
             style={{
               ...boxBgStyle,
@@ -711,64 +960,47 @@ function DesktopLyrics() {
                         {isCurrent ? (
                           <div
                             key={scrollDir === 1 ? "focus" : "static"}
-                            className={`max-w-full flex flex-col ${alignCls} ${
+                            className={`w-full max-w-full flex flex-col ${alignCls} ${
                               scrollDir === 1 ? "dlyrics-focus-in" : ""
                             }`}
                             style={{ transformOrigin: scrollOrigin }}
                           >
-                            <div
-                              className="relative max-w-full overflow-hidden"
-                              style={{ textShadow: textShadowStyle }}
-                            >
+                            {renderMainLyricViewport(line.text)}
+                            {hasScrollTrans && line.trans && (
                               <div
-                                ref={unsungLayerRef}
-                                className="whitespace-nowrap"
+                                ref={transViewportRef}
+                                className="relative w-full max-w-full overflow-hidden"
                                 style={{
-                                  fontSize: mainFont,
-                                  fontWeight: cfg.fontWeight,
-                                  letterSpacing: "0.02em",
-                                  lineHeight: 1.25,
-                                  color: cfg.colors.unsung,
-                                  clipPath: buildUnsungClipPath(0, false),
-                                  ...strokeCss,
+                                  textAlign: isTransOverflow
+                                    ? "left"
+                                    : cfg.align === "left"
+                                      ? "left"
+                                      : cfg.align === "right"
+                                        ? "right"
+                                        : "center",
                                 }}
                               >
-                                {line.text}
-                              </div>
-                              <div
-                                ref={sungLayerRef}
-                                className="absolute inset-0"
-                                style={{ clipPath: buildClipPath(0, false) }}
-                                aria-hidden
-                              >
                                 <div
-                                  className="whitespace-nowrap"
+                                  ref={transTrackRef}
+                                  className="inline-block whitespace-nowrap align-top"
                                   style={{
-                                    fontSize: mainFont,
-                                    fontWeight: cfg.fontWeight,
-                                    letterSpacing: "0.02em",
-                                    lineHeight: 1.25,
-                                    color: cfg.colors.sung,
+                                    fontSize: fitTextFont(
+                                      line.trans,
+                                      transFont,
+                                      Math.max(11, Math.round(transFont * 0.8)),
+                                      availW
+                                    ),
+                                    fontWeight: sideWeight,
+                                    lineHeight: 1.3,
+                                    paddingInline: strokePad,
+                                    color: cfg.colors.next,
+                                    textShadow: textShadowStyle,
+                                    willChange: "transform",
                                     ...strokeCss,
                                   }}
                                 >
-                                  {line.text}
+                                  {line.trans}
                                 </div>
-                              </div>
-                            </div>
-                            {hasScrollTrans && line.trans && (
-                              <div
-                                className="whitespace-nowrap max-w-full overflow-hidden text-ellipsis"
-                                style={{
-                                  fontSize: transFont,
-                                  fontWeight: sideWeight,
-                                  lineHeight: 1.3,
-                                  color: cfg.colors.next,
-                                  textShadow: textShadowStyle,
-                                  ...strokeCss,
-                                }}
-                              >
-                                {line.trans}
                               </div>
                             )}
                           </div>
@@ -780,6 +1012,8 @@ function DesktopLyrics() {
                             }`}
                             style={{
                               ...sideTextStyle,
+                              fontSize: fitTextFont(line.text, sideFont, 11, availW),
+                              paddingInline: strokePad,
                               transformOrigin: scrollOrigin,
                             }}
                           >
@@ -792,90 +1026,34 @@ function DesktopLyrics() {
                 </div>
               ) : (
                 <>
-                  <div
-                    className="relative max-w-full overflow-hidden"
-                    style={{
-                      writingMode: cfg.mode === "vertical" ? "vertical-rl" : undefined,
-                      maxHeight: cfg.mode === "vertical" ? "116px" : undefined,
-                      textShadow: textShadowStyle,
-                    }}
-                  >
+                  {renderMainLyricViewport(active.text)}
+
+                  {compactSubText && (
                     <div
-                      ref={unsungLayerRef}
-                      className="whitespace-nowrap"
+                      className="whitespace-normal break-words max-w-full"
                       style={{
-                        fontSize: mainFont,
-                        fontWeight: cfg.fontWeight,
-                        letterSpacing: "0.02em",
-                        lineHeight: 1.25,
-                        color: cfg.colors.unsung,
-                        clipPath: buildUnsungClipPath(0, cfg.mode === "vertical"),
+                        fontSize: compactSubFont,
+                        fontWeight: sideWeight,
+                        lineHeight: 1.3,
+                        paddingInline: strokePad,
+                        color: cfg.colors.next,
+                        textShadow: textShadowStyle,
                         ...strokeCss,
                       }}
                     >
-                      {active.text}
+                      {compactSubText}
                     </div>
-                    <div
-                      ref={sungLayerRef}
-                      className="absolute inset-0"
-                      style={{
-                        clipPath: buildClipPath(0, cfg.mode === "vertical"),
-                      }}
-                      aria-hidden
-                    >
-                      <div
-                        className="whitespace-nowrap"
-                        style={{
-                          fontSize: mainFont,
-                          fontWeight: cfg.fontWeight,
-                          letterSpacing: "0.02em",
-                          lineHeight: 1.25,
-                          color: cfg.colors.sung,
-                          ...strokeCss,
-                        }}
-                      >
-                        {active.text}
-                      </div>
-                    </div>
-                  </div>
-
-                  {cfg.mode !== "vertical" &&
-                    cfg.showSecondary &&
-                    (active.trans ? (
-                      <div
-                        className="whitespace-nowrap max-w-full overflow-hidden text-ellipsis"
-                        style={{
-                          fontSize: nextFont,
-                          fontWeight: sideWeight,
-                          color: cfg.colors.next,
-                          textShadow: textShadowStyle,
-                          ...strokeCss,
-                        }}
-                      >
-                        {active.trans}
-                      </div>
-                    ) : next ? (
-                      <div
-                        className="whitespace-nowrap max-w-full overflow-hidden text-ellipsis"
-                        style={{
-                          fontSize: nextFont,
-                          fontWeight: sideWeight,
-                          color: cfg.colors.next,
-                          textShadow: textShadowStyle,
-                          ...strokeCss,
-                        }}
-                      >
-                        {next.text}
-                      </div>
-                    ) : null)}
+                  )}
                 </>
               )
             ) : headerText ? (
               <div
-                className="whitespace-nowrap max-w-full overflow-hidden text-ellipsis"
+                className="whitespace-normal break-words max-w-full"
                 style={{
-                  fontSize: Math.round(24 * baseScale),
+                  fontSize: headerFont,
                   fontWeight: cfg.fontWeight,
+                  lineHeight: 1.3,
+                  paddingInline: strokePad,
                   color: cfg.colors.unsung,
                   textShadow: textShadowStyle,
                   ...strokeCss,
@@ -887,7 +1065,7 @@ function DesktopLyrics() {
               <div
                 className="whitespace-nowrap"
                 style={{
-                  fontSize: Math.round(24 * baseScale),
+                  fontSize: headerBaseFont,
                   fontWeight: cfg.fontWeight,
                   color: cfg.colors.unsung,
                   textShadow: textShadowStyle,
