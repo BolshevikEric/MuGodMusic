@@ -18,6 +18,7 @@ import {
   Headphones,
   Link2,
   ArrowUpRight,
+  CalendarCheck,
 } from "lucide-react";
 import { useStore } from "../store";
 import { capOnlineCache, pinnedIdsOf } from "../store/onlineCache";
@@ -84,6 +85,12 @@ function parseBarePlaylistId(raw: string): number | null {
   return Number.isSafeInteger(n) && n > 0 ? n : null;
 }
 
+function parseKugouCollectionId(raw: string): string | null {
+  const s = raw.trim();
+  const stripped = s.replace(/^(?:kugou|kg)\s*:\s*/i, "");
+  return /^collection_\d+_\d+_\d+_\d+$/i.test(stripped) ? stripped : null;
+}
+
 export default function OnlineLibraryView({ source }: { source: Source }) {
   const { tr } = useI18n();
   const searchInputRef = useRef<HTMLInputElement | null>(null);
@@ -119,6 +126,11 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
   const kugouResults = useStore((s) => s.kugouResults);
   const kugouSearching = useStore((s) => s.kugouSearching);
   const kugouSearched = useStore((s) => s.kugouSearched);
+  const kugouPlaylists = useStore((s) => s.kugouPlaylists);
+  const kugouPlaylistSearching = useStore((s) => s.kugouPlaylistSearching);
+  const kugouPlaylistSearched = useStore((s) => s.kugouPlaylistSearched);
+  const kugouPlaylistPage = useStore((s) => s.kugouPlaylistPage);
+  const kugouPlaylistHasMore = useStore((s) => s.kugouPlaylistHasMore);
   const current = useStore((s) => s.current);
   const playing = useStore((s) => s.playing);
   const savedOnline = useStore((s) => s.savedOnline);
@@ -137,6 +149,7 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
   const neteaseSearch = useStore((s) => s.neteaseSearch);
   const neteaseSearchPlaylists = useStore((s) => s.neteaseSearchPlaylists);
   const kugouSearch = useStore((s) => s.kugouSearch);
+  const kugouSearchPlaylists = useStore((s) => s.kugouSearchPlaylists);
   const qqSearch = useStore((s) => s.qqSearch);
   const qqSearchPlaylists = useStore((s) => s.qqSearchPlaylists);
   const neteaseLoggedIn = useStore((s) => s.neteaseLoggedIn);
@@ -145,6 +158,14 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
   const qqNickname = useStore((s) => s.qqNickname);
   const kugouLoggedIn = useStore((s) => s.kugouLoggedIn);
   const kugouNickname = useStore((s) => s.kugouNickname);
+  const kugouMode = useStore((s) => s.kugouMode);
+  const kugouAutoCheckin = useStore((s) => s.kugouAutoCheckin);
+  const kugouCheckedInToday = useStore((s) => s.kugouCheckedInToday);
+  const kugouLastCheckinMsg = useStore((s) => s.kugouLastCheckinMsg);
+  const kugouCheckinBusy = useStore((s) => s.kugouCheckinBusy);
+  const kugouSetMode = useStore((s) => s.kugouSetMode);
+  const kugouSetAutoCheckin = useStore((s) => s.kugouSetAutoCheckin);
+  const kugouCheckin = useStore((s) => s.kugouCheckin);
   const neteaseLogout = useStore((s) => s.neteaseLogout);
   const qqLogout = useStore((s) => s.qqLogout);
   const kugouLogout = useStore((s) => s.kugouLogout);
@@ -166,9 +187,9 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
     setSearchTypeState(getOnlineSearchType(source));
     captureAndSaveViewSession(useStore.getState());
   };
-  const activeSearchType: OnlineSearchType = source === "kugou" ? "track" : searchType;
+  const activeSearchType: OnlineSearchType = searchType;
   const [resolvingLink, setResolvingLink] = useState(false);
-  const [importingPlId, setImportingPlId] = useState<number | null>(null);
+  const [importingPlId, setImportingPlId] = useState<number | string | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; row: OnlineRow } | null>(
     null
   );
@@ -219,7 +240,9 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
     (playlistMode
       ? source === "netease"
         ? neteasePlaylistSearching
-        : qqPlaylistSearching
+        : source === "qq"
+          ? qqPlaylistSearching
+          : kugouPlaylistSearching
       : source === "netease"
         ? neteaseSearching
         : source === "qq"
@@ -228,7 +251,9 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
   const searched = playlistMode
     ? source === "netease"
       ? neteasePlaylistSearched
-      : qqPlaylistSearched
+      : source === "qq"
+        ? qqPlaylistSearched
+        : kugouPlaylistSearched
     : source === "netease"
       ? neteaseSearched
       : source === "qq"
@@ -252,7 +277,9 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
       ? tr("网易云", "NetEase")
       : source === "qq"
         ? tr("QQ 音乐", "QQ Music")
-        : tr("酷狗", "Kugou");
+        : kugouMode === "lite"
+          ? tr("酷狗概念版", "KuGou Lite")
+          : tr("酷狗", "Kugou");
   // 推荐入口（榜单/随便听听）三源都接了：酷狗为匿名接口
   const recommendable = true;
 
@@ -598,8 +625,8 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
 
   // 打开搜索出的歌单或分享链接识别到的歌单详情（支持跨源打开链接）
   const openPlaylistDetail = async (
-    targetSource: "netease" | "qq",
-    pid: number,
+    targetSource: "netease" | "qq" | "kugou",
+    pid: number | string,
     preview?: { title?: string; cover?: string; subtitle?: string },
     skipNavPush = false
   ) => {
@@ -607,7 +634,8 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
       setResolvingLink(true);
       try {
         if (targetSource === "netease") {
-          const r = await api.neteasePlaylistDetail(pid);
+          const numPid = Number(pid);
+          const r = await api.neteasePlaylistDetail(numPid);
           useStore.setState((s) => ({
             neteaseCache: capOnlineCache(
               "netease",
@@ -624,8 +652,9 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
             playlistId: r.id,
             netease: r.songs,
           });
-        } else {
-          const r = await api.qqPlaylistDetail(pid);
+        } else if (targetSource === "qq") {
+          const numPid = Number(pid);
+          const r = await api.qqPlaylistDetail(numPid);
           useStore.setState((s) => ({
             qqCache: capOnlineCache(
               "qq",
@@ -641,6 +670,24 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
             subtitle: r.creator || preview?.subtitle || "",
             playlistId: r.id,
             qq: r.songs,
+          });
+        } else {
+          const r = await api.kugouPlaylistTracks(String(pid));
+          useStore.setState((s) => ({
+            kugouCache: capOnlineCache(
+              "kugou",
+              { ...s.kugouCache, ...Object.fromEntries(r.songs.map((t) => [t.id, t])) },
+              s.kugouCache,
+              pinnedIdsOf("kugou", s)
+            ),
+          }));
+          useStore.getState().setOnlineRec("kugou", {
+            origin: "playlist",
+            title: r.name || preview?.title || tr(`歌单 #${pid}`, `Playlist #${pid}`),
+            cover: r.cover || preview?.cover || "",
+            subtitle: r.creator || preview?.subtitle || "",
+            playlistId: r.id || String(pid),
+            kugou: r.songs,
           });
         }
         setOnlineSearchType(targetSource, "playlist");
@@ -664,11 +711,15 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
       cover: preview?.cover || "",
       subtitle: preview?.subtitle || "",
       playlistId: pid,
-      ...(targetSource === "netease" ? { netease: [] } : { qq: [] }),
+      ...(targetSource === "netease"
+        ? { netease: [] }
+        : targetSource === "qq"
+          ? { qq: [] }
+          : { kugou: [] }),
     });
     try {
       if (targetSource === "netease") {
-        const r = await api.neteasePlaylistDetail(pid);
+        const r = await api.neteasePlaylistDetail(Number(pid));
         if (gen !== recGenRef.current) return;
         const next: OnlineRecState = {
           origin: "playlist",
@@ -680,8 +731,8 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
         };
         cacheRecSongs(next);
         setRec(next);
-      } else {
-        const r = await api.qqPlaylistDetail(pid);
+      } else if (targetSource === "qq") {
+        const r = await api.qqPlaylistDetail(Number(pid));
         if (gen !== recGenRef.current) return;
         const next: OnlineRecState = {
           origin: "playlist",
@@ -690,6 +741,19 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
           subtitle: r.creator || preview?.subtitle || "",
           playlistId: r.id,
           qq: r.songs,
+        };
+        cacheRecSongs(next);
+        setRec(next);
+      } else {
+        const r = await api.kugouPlaylistTracks(String(pid));
+        if (gen !== recGenRef.current) return;
+        const next: OnlineRecState = {
+          origin: "playlist",
+          title: r.name || preview?.title || tr(`歌单 #${pid}`, `Playlist #${pid}`),
+          cover: r.cover || preview?.cover || "",
+          subtitle: r.creator || preview?.subtitle || "",
+          playlistId: r.id || String(pid),
+          kugou: r.songs,
         };
         cacheRecSongs(next);
         setRec(next);
@@ -706,15 +770,16 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
 
   const handleImportPlaylistCard = async (
     e: React.MouseEvent,
-    pid: number,
+    pid: number | string,
     name: string
   ) => {
     e.stopPropagation();
     if (importingPlId != null) return;
     setImportingPlId(pid);
     try {
-      if (source === "netease") await importNeteasePlaylist(pid, name);
-      else if (source === "qq") await importQqPlaylist(pid, name);
+      if (source === "netease") await importNeteasePlaylist(Number(pid), name);
+      else if (source === "qq") await importQqPlaylist(Number(pid), name);
+      else await importKugouPlaylist(String(pid), name);
     } catch (err) {
       toast(String(err), "error");
     } finally {
@@ -725,7 +790,7 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
   const playlistCards = useMemo(() => {
     if (source === "netease") {
       return neteasePlaylists.map((p) => ({
-        id: p.id,
+        id: p.id as number | string,
         name: p.name,
         cover: p.cover,
         trackCount: p.trackCount,
@@ -735,7 +800,7 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
     }
     if (source === "qq") {
       return qqPlaylists.map((p) => ({
-        id: p.id,
+        id: p.id as number | string,
         name: p.name,
         cover: p.cover,
         trackCount: p.songCount,
@@ -743,8 +808,15 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
         creator: p.creator,
       }));
     }
-    return [];
-  }, [source, neteasePlaylists, qqPlaylists]);
+    return kugouPlaylists.map((p) => ({
+      id: p.id as number | string,
+      name: p.name,
+      cover: p.cover,
+      trackCount: p.songCount,
+      playCount: p.playCount,
+      creator: p.creator,
+    }));
+  }, [source, neteasePlaylists, qqPlaylists, kugouPlaylists]);
 
   const rows: OnlineRow[] = useMemo(() => {
     // 推荐态优先：随机歌单/榜单与搜索结果同构，行渲染与操作全部复用
@@ -863,6 +935,10 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
     kugouResults,
     kugouSearched,
     kugouPage,
+    kugouPlaylists,
+    kugouPlaylistSearched,
+    kugouPlaylistPage,
+    kugouPlaylistHasMore,
   });
   const pushNav = () => useStore.getState().pushOnlineNav(source, snapshotNav());
 
@@ -873,7 +949,7 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
     setRecLoading(false);
     setRec(prev.rec);
     setKw(prev.kw);
-    if (prev.searchType && source !== "kugou") {
+    if (prev.searchType) {
       setSearchType(prev.searchType);
     }
     setSel(new Set());
@@ -910,14 +986,23 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
         kugouResults: prev.kugouResults,
         kugouSearched: prev.kugouSearched,
         kugouPage: prev.kugouPage,
+        ...(prev.kugouPlaylists !== undefined
+          ? {
+              kugouPlaylists: prev.kugouPlaylists,
+              kugouPlaylistSearched: prev.kugouPlaylistSearched ?? false,
+              kugouPlaylistPage: prev.kugouPlaylistPage ?? 1,
+              kugouPlaylistHasMore: prev.kugouPlaylistHasMore ?? false,
+            }
+          : {}),
       });
     }
   };
 
   const runSearchByType = (q: string, targetType: OnlineSearchType) => {
-    if (targetType === "playlist" && (source === "netease" || source === "qq")) {
+    if (targetType === "playlist") {
       if (source === "netease") neteaseSearchPlaylists(q);
-      else qqSearchPlaylists(q);
+      else if (source === "qq") qqSearchPlaylists(q);
+      else kugouSearchPlaylists(q);
       return;
     }
     if (source === "netease") neteaseSearch(q);
@@ -926,7 +1011,7 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
   };
 
   const switchSearchType = (nextType: OnlineSearchType) => {
-    if (source === "kugou" || nextType === activeSearchType) {
+    if (nextType === activeSearchType) {
       if (rec) {
         setRec(null);
         setSel(new Set());
@@ -943,10 +1028,19 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
     if (!q || looksLikePlaylistLink(q)) return;
     if (nextType === "playlist") {
       const already =
-        source === "netease" ? neteasePlaylistSearched : qqPlaylistSearched;
+        source === "netease"
+          ? neteasePlaylistSearched
+          : source === "qq"
+            ? qqPlaylistSearched
+            : kugouPlaylistSearched;
       if (!already) runSearchByType(q, "playlist");
     } else {
-      const already = source === "netease" ? neteaseSearched : qqSearched;
+      const already =
+        source === "netease"
+          ? neteaseSearched
+          : source === "qq"
+            ? qqSearched
+            : kugouSearched;
       if (!already) runSearchByType(q, "track");
     }
   };
@@ -1215,7 +1309,9 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
     (playlistMode
       ? source === "netease"
         ? playlistCards.length < neteasePlaylistTotal
-        : qqPlaylistHasMore
+        : source === "qq"
+          ? qqPlaylistHasMore
+          : kugouPlaylistHasMore
       : source === "netease"
         ? rows.length < neteaseTotal
         : source === "kugou"
@@ -1226,14 +1322,93 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
     playlistMode && source !== "kugou"
       ? parseBarePlaylistId(useStore.getState().lastKw[source] || kw)
       : null;
+  const kugouCollectionId =
+    playlistMode && source === "kugou"
+      ? parseKugouCollectionId(useStore.getState().lastKw.kugou || kw)
+      : null;
   const visibleCount = playlistMode ? playlistCards.length : rows.length;
+
+  const autoCheckinSwitch = (titleText: string) => (
+    <div
+      className="inline-flex items-center gap-1.5 text-[11.5px] text-[var(--ink-2)] select-none"
+      title={titleText}
+    >
+      <span
+        className="cursor-pointer"
+        onClick={() => void kugouSetAutoCheckin(!kugouAutoCheckin)}
+      >
+        {tr("自动签到", "Auto Check-in")}
+      </span>
+      {isSkeuo ? (
+        <button
+          type="button"
+          role="switch"
+          aria-checked={kugouAutoCheckin}
+          aria-label={tr("自动签到", "Auto Check-in")}
+          className={`skeuo-switch !scale-75 origin-right ${kugouAutoCheckin ? "active" : ""}`}
+          onClick={() => void kugouSetAutoCheckin(!kugouAutoCheckin)}
+        >
+          <span className="skeuo-switch-thumb" />
+        </button>
+      ) : (
+        <button
+          type="button"
+          role="switch"
+          aria-checked={kugouAutoCheckin}
+          aria-label={tr("自动签到", "Auto Check-in")}
+          className={`relative w-8 h-[18px] rounded-full transition-colors cursor-pointer ${
+            kugouAutoCheckin ? "bg-[var(--accent)]" : "bg-[var(--shade-strong)]"
+          }`}
+          onClick={() => void kugouSetAutoCheckin(!kugouAutoCheckin)}
+        >
+          <span
+            className={`absolute top-[2px] w-3.5 h-3.5 rounded-full bg-white shadow transition-all ${
+              kugouAutoCheckin ? "left-[16px]" : "left-[2px]"
+            }`}
+          />
+        </button>
+      )}
+    </div>
+  );
 
   const headerContent = (
     <div className="flex items-end justify-between gap-5">
           <div className="min-w-0 anim-rise shrink-0">
-            <div className="flex items-center gap-2 text-[11px] text-[var(--ink-3)] tracking-[0.24em] mb-2">
-              <Cloud size={13} />
-              {tr("在线曲库", "Online Music")}
+            <div className="flex items-center gap-2.5 mb-2">
+              <div className="flex items-center gap-2 text-[11px] text-[var(--ink-3)] tracking-[0.24em]">
+                <Cloud size={13} />
+                {tr("在线曲库", "Online Music")}
+              </div>
+              {source === "kugou" && (
+                <div
+                  className="inline-flex items-center rounded-lg p-0.5 border border-[var(--line)] tracking-normal"
+                  style={{ background: "var(--shade)" }}
+                  role="tablist"
+                  aria-label={tr("酷狗版本", "KuGou edition")}
+                >
+                  {(
+                    [
+                      { value: "standard", label: tr("标准版", "Standard") },
+                      { value: "lite", label: tr("概念版", "Lite") },
+                    ] as const
+                  ).map((m) => (
+                    <button
+                      key={m.value}
+                      type="button"
+                      role="tab"
+                      aria-selected={kugouMode === m.value}
+                      onClick={() => void kugouSetMode(m.value)}
+                      className={`px-2 py-0.5 rounded-md text-[11px] font-medium transition-colors ${
+                        kugouMode === m.value
+                          ? "bg-[var(--accent)] text-[var(--ink-on-accent,#161310)] shadow-sm"
+                          : "text-[var(--ink-2)] hover:text-[var(--ink)]"
+                      }`}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
             <h1 className="text-[30px] font-extrabold leading-none tracking-tight text-[var(--ink)]">
               {tr("搜一下，就能听", "Search & Stream")}
@@ -1250,41 +1425,39 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
                       `${visibleCount} ${visibleCount === 1 ? "result" : "results"}`
                     )}
               </span>
-              {(source === "netease" || source === "qq") && (
-                <div
-                  className="inline-flex items-center rounded-lg p-0.5 border border-[var(--line)]"
-                  style={{ background: "var(--shade)" }}
-                  role="tablist"
-                  aria-label={tr("搜索类型", "Search type")}
+              <div
+                className="inline-flex items-center rounded-lg p-0.5 border border-[var(--line)]"
+                style={{ background: "var(--shade)" }}
+                role="tablist"
+                aria-label={tr("搜索类型", "Search type")}
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeSearchType === "track"}
+                  onClick={() => switchSearchType("track")}
+                  className={`px-2.5 py-0.5 rounded-md text-[11.5px] font-medium transition-colors ${
+                    activeSearchType === "track"
+                      ? "bg-[var(--accent)] text-[var(--ink-on-accent,#161310)] shadow-sm"
+                      : "text-[var(--ink-2)] hover:text-[var(--ink)]"
+                  }`}
                 >
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={activeSearchType === "track"}
-                    onClick={() => switchSearchType("track")}
-                    className={`px-2.5 py-0.5 rounded-md text-[11.5px] font-medium transition-colors ${
-                      activeSearchType === "track"
-                        ? "bg-[var(--accent)] text-[var(--ink-on-accent,#161310)] shadow-sm"
-                        : "text-[var(--ink-2)] hover:text-[var(--ink)]"
-                    }`}
-                  >
-                    {tr("单曲", "Tracks")}
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={activeSearchType === "playlist"}
-                    onClick={() => switchSearchType("playlist")}
-                    className={`px-2.5 py-0.5 rounded-md text-[11.5px] font-medium transition-colors ${
-                      activeSearchType === "playlist"
-                        ? "bg-[var(--accent)] text-[var(--ink-on-accent,#161310)] shadow-sm"
-                        : "text-[var(--ink-2)] hover:text-[var(--ink)]"
-                    }`}
-                  >
-                    {tr("歌单", "Playlists")}
-                  </button>
-                </div>
-              )}
+                  {tr("单曲", "Tracks")}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeSearchType === "playlist"}
+                  onClick={() => switchSearchType("playlist")}
+                  className={`px-2.5 py-0.5 rounded-md text-[11.5px] font-medium transition-colors ${
+                    activeSearchType === "playlist"
+                      ? "bg-[var(--accent)] text-[var(--ink-on-accent,#161310)] shadow-sm"
+                      : "text-[var(--ink-2)] hover:text-[var(--ink)]"
+                  }`}
+                >
+                  {tr("歌单", "Playlists")}
+                </button>
+              </div>
             </div>
           </div>
 
@@ -1331,7 +1504,12 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
                             "搜索 QQ 音乐曲库，或粘贴歌单链接…",
                             "Search QQ Music tracks or paste playlist link…"
                           )
-                      : tr("搜索酷狗曲库…", "Search Kugou Music…")
+                      : activeSearchType === "playlist"
+                        ? tr(
+                            "搜酷狗歌单，或粘贴 collection_ ID…",
+                            "Search Kugou playlists or paste collection_ ID…"
+                          )
+                        : tr("搜索酷狗曲库…", "Search Kugou Music…")
                 }
                 className={
                   isLiquid
@@ -1375,19 +1553,52 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
             )}
           </div>
 
-          {/* 登录状态（酷狗扫码登录用于 VIP 曲目按权益播放） */}
-          <div className="shrink-0 flex flex-col items-end gap-2 mb-1">
+          {/* 登录状态（概念版支持自动/手动每日签到领 VIP）；liquid 主题下预留顶部空间避开右上角窗口控制按钮 */}
+          <div className={`shrink-0 flex flex-col items-end gap-2 mb-1 ${isLiquid ? "pt-5" : ""}`}>
             {loggedIn ? (
               <>
                 <span
                   className="chip text-[var(--accent-strong)]"
                   style={{ background: "rgba(240,162,74,0.12)" }}
-                  title={tr(`已登录${sourceName}账号`, `Signed in to ${sourceName}`)}
+                  title={
+                    source === "kugou" && kugouMode === "lite" && kugouLastCheckinMsg
+                      ? kugouLastCheckinMsg
+                      : tr(`已登录${sourceName}账号`, `Signed in to ${sourceName}`)
+                  }
                 >
                   <ShieldCheck size={13} />
                   {nickname || tr("已登录", "Signed in")}
                 </span>
                 <div className="flex items-center gap-2">
+                  {source === "kugou" && kugouMode === "lite" && (
+                    <>
+                      {autoCheckinSwitch(
+                        tr(
+                          "启动、登录或跨天时自动领取概念版每日 VIP",
+                          "Automatically claim KuGou Lite daily VIP on startup or login"
+                        )
+                      )}
+                      <button
+                        type="button"
+                        disabled={kugouCheckinBusy}
+                        className="btn-secondary !py-1.5 !px-2.5 whitespace-nowrap"
+                        onClick={() => void kugouCheckin()}
+                        title={
+                          kugouLastCheckinMsg ||
+                          tr("每日签到领取 1 天概念版 VIP", "Claim daily 1-day KuGou Lite VIP")
+                        }
+                      >
+                        {kugouCheckinBusy ? (
+                          <Loader2 size={12} className="animate-spin" />
+                        ) : (
+                          <CalendarCheck size={12} />
+                        )}
+                        {kugouCheckedInToday
+                          ? tr("今日已签", "Checked In")
+                          : tr("每日签到", "Check In")}
+                      </button>
+                    </>
+                  )}
                   <button
                     className="btn-secondary !py-1.5 !px-3 whitespace-nowrap"
                     onClick={async () => {
@@ -1424,12 +1635,22 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
                 </div>
               </>
             ) : (
-              <button
-                className="btn-secondary !py-1.5 !px-3 whitespace-nowrap"
-                onClick={() => setQrSource(source)}
-              >
-                {tr("扫码登录", "QR Sign In")}
-              </button>
+              <div className="flex items-center gap-2.5">
+                {source === "kugou" &&
+                  kugouMode === "lite" &&
+                  autoCheckinSwitch(
+                    tr(
+                      "登录后自动领取概念版每日 VIP",
+                      "Automatically claim KuGou Lite daily VIP after sign-in"
+                    )
+                  )}
+                <button
+                  className="btn-secondary !py-1.5 !px-3 whitespace-nowrap"
+                  onClick={() => setQrSource(source)}
+                >
+                  {tr("扫码登录", "QR Sign In")}
+                </button>
+              </div>
             )}
           </div>
         </div>
@@ -1624,14 +1845,14 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
                   : tr("正在搜索…", "Searching…")}
               </div>
             )}
-            {!searching && searched && (playlistMode ? playlistCards.length === 0 : rows.length === 0) && !barePlaylistId && (
+            {!searching && searched && (playlistMode ? playlistCards.length === 0 : rows.length === 0) && !barePlaylistId && !kugouCollectionId && (
               <div className="text-center text-[var(--ink-3)] text-[13px] pt-16">
                 {playlistMode
                   ? tr("没有找到相关歌单", "No matching playlists found")
                   : tr("没有找到相关歌曲", "No matching tracks found")}
               </div>
             )}
-            {!searched && !searching && !rec && !barePlaylistId && (
+            {!searched && !searching && !rec && !barePlaylistId && !kugouCollectionId && (
               <div className="flex flex-col items-center justify-center gap-4 pt-16 anim-fade">
                 <div className="relative">
                   <div
@@ -1771,10 +1992,17 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
 
             {playlistMode ? (
               <div className="px-2.5 pb-2 space-y-3">
-                {barePlaylistId && (source === "netease" || source === "qq") && (
+                {((barePlaylistId && (source === "netease" || source === "qq")) ||
+                  (kugouCollectionId && source === "kugou")) && (
                   <button
                     type="button"
-                    onClick={() => openPlaylistDetail(source, barePlaylistId)}
+                    onClick={() =>
+                      source === "kugou" && kugouCollectionId
+                        ? openPlaylistDetail("kugou", kugouCollectionId)
+                        : barePlaylistId && (source === "netease" || source === "qq")
+                          ? openPlaylistDetail(source, barePlaylistId)
+                          : undefined
+                    }
                     className="w-full flex items-center justify-between gap-3 px-4 py-3 rounded-xl border border-[var(--line)] hover:border-[var(--accent)] transition-colors text-left"
                     style={{ background: "var(--shade)" }}
                   >
@@ -1788,14 +2016,14 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
                       <div className="min-w-0">
                         <div className="text-[13px] font-semibold text-[var(--ink)] truncate">
                           {tr(
-                            `直达${sourceName}歌单 #${barePlaylistId}`,
-                            `Open ${sourceName} Playlist #${barePlaylistId}`
+                            `直达${sourceName}歌单 #${kugouCollectionId ?? barePlaylistId}`,
+                            `Open ${sourceName} Playlist #${kugouCollectionId ?? barePlaylistId}`
                           )}
                         </div>
                         <div className="text-[11.5px] text-[var(--ink-3)] truncate">
                           {tr(
-                            "识别到纯数字 ID，点击直接拉取并打开该歌单",
-                            "Numeric playlist ID detected — click to open directly"
+                            "识别到歌单 ID，点击直接拉取并打开该歌单",
+                            "Playlist ID detected — click to open directly"
                           )}
                         </div>
                       </div>
@@ -1815,7 +2043,6 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
                         role="button"
                         tabIndex={0}
                         onClick={() =>
-                          (source === "netease" || source === "qq") &&
                           openPlaylistDetail(source, pl.id, {
                             title: pl.name,
                             cover: pl.cover,
@@ -1825,13 +2052,11 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
                         onKeyDown={(e) => {
                           if (e.key === "Enter" || e.key === " ") {
                             e.preventDefault();
-                            if (source === "netease" || source === "qq") {
-                              openPlaylistDetail(source, pl.id, {
-                                title: pl.name,
-                                cover: pl.cover,
-                                subtitle: pl.creator,
-                              });
-                            }
+                            openPlaylistDetail(source, pl.id, {
+                              title: pl.name,
+                              cover: pl.cover,
+                              subtitle: pl.creator,
+                            });
                           }
                         }}
                         className="group flex items-center gap-3 p-3 rounded-xl border border-[var(--line)] hover:border-[var(--accent)]/60 transition-all cursor-pointer text-left"
@@ -1953,6 +2178,7 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
                     if (playlistMode) {
                       if (source === "netease") neteaseSearchPlaylists(q, true);
                       else if (source === "qq") qqSearchPlaylists(q, true);
+                      else kugouSearchPlaylists(q, true);
                     } else {
                       if (source === "netease") neteaseSearch(q, true);
                       else if (source === "kugou") kugouSearch(q, true);

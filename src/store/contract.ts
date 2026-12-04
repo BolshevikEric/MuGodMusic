@@ -15,6 +15,8 @@ import type {
   NetPlaylistItem,
   QqSong,
   QqPlaylistItem,
+  KgMode,
+  KgPlaylistItem,
   KgSong,
   Playlist,
   QueueItem,
@@ -106,15 +108,25 @@ export interface Store {
   qqNickname: string;
   qqCache: Record<string, QqSong>;
 
-  /** 酷狗在线曲库（搜索/播放匿名；VIP 曲目需扫码登录） */
+  /** 酷狗在线曲库（搜索/播放匿名；VIP 曲目需扫码登录；支持标准版 / 概念版双模式） */
   kugouResults: KgSong[];
   kugouSearching: boolean;
   kugouSearched: boolean;
   kugouPage: number;
   kugouHasMore: boolean;
+  kugouPlaylists: KgPlaylistItem[];
+  kugouPlaylistSearching: boolean;
+  kugouPlaylistSearched: boolean;
+  kugouPlaylistPage: number;
+  kugouPlaylistHasMore: boolean;
   kugouCache: Record<string, KgSong>;
   kugouLoggedIn: boolean;
   kugouNickname: string;
+  kugouMode: KgMode;
+  kugouAutoCheckin: boolean;
+  kugouCheckedInToday: boolean;
+  kugouLastCheckinMsg: string;
+  kugouCheckinBusy: boolean;
 
   /** B 站曲目元数据缓存（键 = rid "BVxxx-cid"，我喜欢/播放列表/队列条目用） */
   biliCache: Record<string, BiliTrack>;
@@ -402,7 +414,11 @@ export interface Store {
   qqSearch(kw: string, append?: boolean): Promise<void>;
   qqSearchPlaylists(kw: string, append?: boolean): Promise<void>;
   kugouSearch(kw: string, append?: boolean): Promise<void>;
+  kugouSearchPlaylists(kw: string, append?: boolean): Promise<void>;
   kugouRefreshStatus(): Promise<void>;
+  kugouSetMode(mode: KgMode): Promise<void>;
+  kugouSetAutoCheckin(enabled: boolean): Promise<void>;
+  kugouCheckin(opts?: { quiet?: boolean }): Promise<void>;
   kugouSetLogin(loggedIn: boolean, nickname: string): void;
   kugouLogout(): Promise<void>;
   /** 收藏在线发现的酷狗歌单为本地播放列表（global_collection_id） */

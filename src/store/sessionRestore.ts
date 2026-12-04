@@ -92,11 +92,11 @@ const searchTypeMap: Record<OnlineSource, OnlineSearchType> = {
 };
 
 export function getOnlineSearchType(source: OnlineSource): OnlineSearchType {
-  return source === "kugou" ? "track" : searchTypeMap[source];
+  return searchTypeMap[source];
 }
 
 export function setOnlineSearchType(source: OnlineSource, next: OnlineSearchType): void {
-  searchTypeMap[source] = source === "kugou" ? "track" : next;
+  searchTypeMap[source] = next;
 }
 
 /** 启动恢复时注入的一次性在线曲库恢复指令（挂载对应源视图时消费一次即清空） */
@@ -196,7 +196,7 @@ export function captureAndSaveViewSession(s: Store): void {
     onlineSearchType: {
       netease: searchTypeMap.netease,
       qq: searchTypeMap.qq,
-      kugou: "track",
+      kugou: searchTypeMap.kugou,
     },
     onlineLastKw: { ...s.lastKw },
     onlineRecCtx: {

@@ -28,6 +28,7 @@ export function QrLoginModal({
   const neteaseSetLogin = useStore((s) => s.neteaseSetLogin);
   const qqSetLogin = useStore((s) => s.qqSetLogin);
   const kugouSetLogin = useStore((s) => s.kugouSetLogin);
+  const kugouMode = useStore((s) => s.kugouMode);
   const toast = useStore((s) => s.toast);
   const uiTheme = useStore((s) => s.uiTheme);
   const isLiquid = uiTheme === "liquid";
@@ -91,6 +92,10 @@ export function QrLoginModal({
             return;
           } else {
             kugouSetLogin(true, c.nickname ?? "");
+            const st = useStore.getState();
+            if (st.kugouMode === "lite" && st.kugouAutoCheckin && !st.kugouCheckedInToday) {
+              void st.kugouCheckin({ quiet: true });
+            }
           }
           toast(
             c.nickname
@@ -233,7 +238,9 @@ export function QrLoginModal({
     source === "qq"
       ? tr("QQ 音乐", "QQ Music")
       : source === "kugou"
-        ? tr("酷狗音乐", "KuGou Music")
+        ? kugouMode === "lite"
+          ? tr("酷狗概念版", "KuGou Lite")
+          : tr("酷狗音乐", "KuGou Music")
         : tr("网易云", "NetEase Cloud");
   const appName =
     mode === "wx" && source === "qq"
@@ -241,7 +248,9 @@ export function QrLoginModal({
       : source === "qq"
         ? "QQ"
         : source === "kugou"
-          ? tr("酷狗", "KuGou")
+          ? kugouMode === "lite"
+            ? tr("酷狗概念版", "KuGou Lite")
+            : tr("酷狗", "KuGou")
           : tr("网易云", "NetEase Cloud Music");
 
   return (

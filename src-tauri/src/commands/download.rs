@@ -8,7 +8,7 @@ use crate::db;
 
 use crate::AppState;
 
-use super::kugou::kg_prepare;
+use super::kugou::{kg_prepare, kg_sync_device_if_changed};
 use super::netease::netease_cookie;
 use super::qq::qq_with_auto_refresh;
 // ---------- 在线歌曲收藏到本地 / 歌单导入 ----------
@@ -183,13 +183,7 @@ fn download_online_task(app: &AppHandle, req: OnlineSaveReq) -> Result<serde_jso
                 &userid,
                 &quality,
             );
-            let after_dfid = crate::kugou::current_dfid();
-            if !after_dfid.is_empty() && after_dfid != before_dfid {
-                let after_mid = crate::kugou::current_mid();
-                let conn = state.db.lock();
-                db::set_setting(&conn, "kg_mid", &after_mid);
-                db::set_setting(&conn, "kg_dfid", &after_dfid);
-            }
+            kg_sync_device_if_changed(&state, &before_dfid);
             let (u, ext, label) = url_res?;
             (u, ext, Some(label.to_string()))
         }

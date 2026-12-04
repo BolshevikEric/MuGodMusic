@@ -538,6 +538,17 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => 
         s.refreshRecentOnline();
         s.refreshCacheBytes();
         s.qqRefreshStatus();
+        s.kugouRefreshStatus().then(() => {
+          const cur = get();
+          if (
+            cur.kugouMode === "lite" &&
+            cur.kugouLoggedIn &&
+            cur.kugouAutoCheckin &&
+            !cur.kugouCheckedInToday
+          ) {
+            void cur.kugouCheckin({ quiet: true });
+          }
+        });
         // 扫描进度以快照为准；下载完成事件若丢失则复位下载条
         api.getScanState().then((scan) => {
           const s = get().scan;
@@ -648,7 +659,15 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => 
           api.neteaseStatus().catch(() => ({ loggedIn: false, nickname: "" })),
           api.qqStatus().catch(() => ({ loggedIn: false, nickname: "" })),
           api.biliStatus().catch(() => ({ loggedIn: false, nickname: "" })),
-          api.kugouStatus().catch(() => ({ loggedIn: false, nickname: "" })),
+          api.kugouStatus().catch(() => ({
+            loggedIn: false,
+            nickname: "",
+            mode: "standard" as const,
+            autoCheckin: true,
+            checkedInToday: false,
+            lastCheckinDate: "",
+            lastCheckinMsg: "",
+          })),
         ]
       );
 
@@ -680,6 +699,7 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => 
           if (savedView.onlineSearchType) {
             setOnlineSearchType("netease", savedView.onlineSearchType.netease ?? "track");
             setOnlineSearchType("qq", savedView.onlineSearchType.qq ?? "track");
+            setOnlineSearchType("kugou", savedView.onlineSearchType.kugou ?? "track");
           }
           if (savedView.onlineLastKw) {
             viewPatch.lastKw = {
@@ -843,6 +863,10 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => 
         biliNickname: biliStatus.nickname,
         kugouLoggedIn: kugouStatus.loggedIn,
         kugouNickname: kugouStatus.nickname,
+        kugouMode: kugouStatus.mode ?? "standard",
+        kugouAutoCheckin: kugouStatus.autoCheckin ?? true,
+        kugouCheckedInToday: kugouStatus.checkedInToday ?? false,
+        kugouLastCheckinMsg: kugouStatus.lastCheckinMsg ?? "",
         quality: settings.quality,
         qualities: {
           netease: settings.qualityNetease,
@@ -869,6 +893,14 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => 
       }
       get().refreshCacheBytes();
       if (neteaseStatus.loggedIn) get().neteaseSyncLikes();
+      if (
+        kugouStatus.mode === "lite" &&
+        kugouStatus.loggedIn &&
+        (kugouStatus.autoCheckin ?? true) &&
+        !kugouStatus.checkedInToday
+      ) {
+        void get().kugouCheckin({ quiet: true });
+      }
       get().refreshLikedOnline();
       get().refreshRecentOnline();
       get().loadManualOrder("library");

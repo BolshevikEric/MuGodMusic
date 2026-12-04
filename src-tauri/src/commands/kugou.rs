@@ -55,26 +55,69 @@ pub struct KgPlayReq {
     pub super_hash: String,
 }
 
+pub(crate) struct KgKeys {
+    pub token: &'static str,
+    pub userid: &'static str,
+    pub nickname: &'static str,
+    pub vip_type: &'static str,
+    pub mid: &'static str,
+    pub dfid: &'static str,
+}
+
+pub(crate) fn kg_keys(mode: crate::kugou::KgMode) -> KgKeys {
+    match mode {
+        crate::kugou::KgMode::Standard => KgKeys {
+            token: "kg_token",
+            userid: "kg_userid",
+            nickname: "kg_nickname",
+            vip_type: "kg_vip_type",
+            mid: "kg_mid",
+            dfid: "kg_dfid",
+        },
+        crate::kugou::KgMode::Lite => KgKeys {
+            token: "kg_lite_token",
+            userid: "kg_lite_userid",
+            nickname: "kg_lite_nickname",
+            vip_type: "kg_lite_vip_type",
+            mid: "kg_lite_mid",
+            dfid: "kg_lite_dfid",
+        },
+    }
+}
+
+fn active_mode_from_db(conn: &rusqlite::Connection) -> crate::kugou::KgMode {
+    let raw = db::get_setting(conn, "kg_mode").unwrap_or_default();
+    let mode = crate::kugou::KgMode::from_str(&raw);
+    crate::kugou::set_mode(mode);
+    mode
+}
+
 /// 酷狗登录凭证（token + userid），未登录为空串
-fn kg_credential(state: &State<AppState>) -> (String, String) {
+fn kg_credential(state: &State<AppState>, mode: crate::kugou::KgMode) -> (String, String) {
+    let keys = kg_keys(mode);
     let conn = state.db.lock();
     (
-        crate::credentials::get("kg_token").unwrap_or_default(),
-        db::get_setting(&conn, "kg_userid").unwrap_or_default(),
+        crate::credentials::get(keys.token).unwrap_or_default(),
+        db::get_setting(&conn, keys.userid).unwrap_or_default(),
     )
 }
 
-/// 调用酷狗接口前的统一准备：注入登录账号与持久化的注册 dfid。
+/// 调用酷狗接口前的统一准备：同步模式、注入登录账号与持久化的注册 dfid。
 /// dfid 缺失时（首次）触发设备注册并持久化——匿名随机 dfid 会被风控拦截。
 pub(crate) fn kg_prepare(state: &State<AppState>) -> (String, String) {
-    let (token, userid) = kg_credential(state);
+    let mode = {
+        let conn = state.db.lock();
+        active_mode_from_db(&conn)
+    };
+    let keys = kg_keys(mode);
+    let (token, userid) = kg_credential(state, mode);
     crate::kugou::set_account(&token, &userid);
     // mid 与 dfid 服务端绑定校验，必须成对持久化、成对注入
     let (mid, dfid) = {
         let conn = state.db.lock();
         (
-            db::get_setting(&conn, "kg_mid").unwrap_or_default(),
-            db::get_setting(&conn, "kg_dfid").unwrap_or_default(),
+            db::get_setting(&conn, keys.mid).unwrap_or_default(),
+            db::get_setting(&conn, keys.dfid).unwrap_or_default(),
         )
     };
     if mid.is_empty() || dfid.is_empty() {
@@ -83,15 +126,15 @@ pub(crate) fn kg_prepare(state: &State<AppState>) -> (String, String) {
         if !cached.is_empty() {
             let m = crate::kugou::current_mid();
             let conn = state.db.lock();
-            db::set_setting(&conn, "kg_mid", &m);
-            db::set_setting(&conn, "kg_dfid", &cached);
+            db::set_setting(&conn, keys.mid, &m);
+            db::set_setting(&conn, keys.dfid, &cached);
         } else {
             match crate::kugou::register_dev() {
                 Ok(d) => {
                     let m = crate::kugou::current_mid();
                     let conn = state.db.lock();
-                    db::set_setting(&conn, "kg_mid", &m);
-                    db::set_setting(&conn, "kg_dfid", &d);
+                    db::set_setting(&conn, keys.mid, &m);
+                    db::set_setting(&conn, keys.dfid, &d);
                 }
                 Err(e) => eprintln!("[kugou] register_dev 失败: {e}"),
             }
@@ -102,11 +145,50 @@ pub(crate) fn kg_prepare(state: &State<AppState>) -> (String, String) {
     (token, userid)
 }
 
+/// 若 20028 风控触发了 re_register 换新设备，同步持久化新 (mid, dfid) 回库
+pub(crate) fn kg_sync_device_if_changed(state: &State<AppState>, before_dfid: &str) {
+    let after_dfid = crate::kugou::current_dfid();
+    if !after_dfid.is_empty() && after_dfid != before_dfid {
+        let after_mid = crate::kugou::current_mid();
+        let conn = state.db.lock();
+        let mode = active_mode_from_db(&conn);
+        let keys = kg_keys(mode);
+        db::set_setting(&conn, keys.mid, &after_mid);
+        db::set_setting(&conn, keys.dfid, &after_dfid);
+    }
+}
+
 #[tauri::command]
-pub async fn kugou_search(keyword: String, page: Option<i64>) -> Result<serde_json::Value, String> {
+pub async fn kugou_search(
+    app: AppHandle,
+    keyword: String,
+    page: Option<i64>,
+) -> Result<serde_json::Value, String> {
     let page = page.unwrap_or(1).clamp(1, 10_000);
-    let songs = super::blocking(move || crate::kugou::search(&keyword, page)).await?;
+    let task_app = app.clone();
+    let songs = super::blocking(move || {
+        let state = task_app.state::<AppState>();
+        let _ = kg_prepare(&state);
+        crate::kugou::search(&keyword, page)
+    })
+    .await?;
     Ok(json!({ "songs": songs }))
+}
+
+#[tauri::command]
+pub async fn kugou_search_playlists(
+    app: AppHandle,
+    keyword: String,
+    page: Option<i64>,
+) -> Result<crate::kugou::KgPlaylistSearchResult, String> {
+    let page = page.unwrap_or(1).clamp(1, 10_000);
+    let task_app = app.clone();
+    super::blocking(move || {
+        let state = task_app.state::<AppState>();
+        let _ = kg_prepare(&state);
+        crate::kugou::search_playlists(&keyword, page)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -140,13 +222,7 @@ fn kugou_play_task(app: &AppHandle, track: KgPlayReq) -> Result<(), String> {
         &quality,
     );
     // 若 20028 风控触发了 re_register 换新设备，同步持久化新 (mid, dfid) 回库
-    let after_dfid = crate::kugou::current_dfid();
-    if !after_dfid.is_empty() && after_dfid != before_dfid {
-        let after_mid = crate::kugou::current_mid();
-        let conn = state.db.lock();
-        db::set_setting(&conn, "kg_mid", &after_mid);
-        db::set_setting(&conn, "kg_dfid", &after_dfid);
-    }
+    kg_sync_device_if_changed(&state, &before_dfid);
     let (url, _ext, quality_label) = url_res?;
     let fallback_reason = if token.is_empty() {
         crate::i18n::pick(
@@ -256,36 +332,74 @@ pub async fn kugou_lyric(
     Ok(payload)
 }
 
-// ---------- 酷狗扫码登录 ----------
+// ---------- 酷狗扫码登录与双模式 / 概念版每日签到 ----------
+
+fn kg_status_json(conn: &rusqlite::Connection) -> serde_json::Value {
+    let mode = active_mode_from_db(conn);
+    let keys = kg_keys(mode);
+    let token = crate::credentials::get(keys.token).unwrap_or_default();
+    let nickname = db::get_setting(conn, keys.nickname).unwrap_or_default();
+    let auto_checkin = db::get_setting(conn, "kg_lite_auto_checkin")
+        .map(|s| s != "false")
+        .unwrap_or(true);
+    let last_checkin_date = db::get_setting(conn, "kg_lite_checkin_date").unwrap_or_default();
+    let last_checkin_msg = db::get_setting(conn, "kg_lite_checkin_msg").unwrap_or_default();
+    let (today, _) = crate::kugou::default_today_tomorrow();
+    let checked_in_today = !last_checkin_date.is_empty() && last_checkin_date == today;
+    json!({
+        "loggedIn": !token.is_empty(),
+        "nickname": nickname,
+        "mode": mode.as_str(),
+        "autoCheckin": auto_checkin,
+        "checkedInToday": checked_in_today,
+        "lastCheckinDate": last_checkin_date,
+        "lastCheckinMsg": last_checkin_msg,
+    })
+}
 
 #[tauri::command]
-pub async fn kugou_qr_create() -> Result<serde_json::Value, String> {
-    let (key, qr) = super::blocking(crate::kugou::qr_create).await?;
+pub async fn kugou_qr_create(app: AppHandle) -> Result<serde_json::Value, String> {
+    let task_app = app.clone();
+    let (key, qr) = super::blocking(move || {
+        let state = task_app.state::<AppState>();
+        let _ = kg_prepare(&state);
+        crate::kugou::qr_create()
+    })
+    .await?;
     Ok(json!({ "key": key, "qr": qr }))
 }
 
 #[tauri::command]
 pub async fn kugou_qr_check(
+    app: AppHandle,
     state: State<'_, AppState>,
     key: String,
 ) -> Result<serde_json::Value, String> {
-    let r = super::blocking(move || crate::kugou::qr_check(&key)).await?;
+    let task_app = app.clone();
+    let r = super::blocking(move || {
+        let st = task_app.state::<AppState>();
+        let _ = kg_prepare(&st);
+        crate::kugou::qr_check(&key)
+    })
+    .await?;
     if r.status == "success" {
         if let (Some(token), Some(userid)) = (&r.token, &r.userid) {
-            crate::kugou::set_account(token, userid);
             let conn = state.db.lock();
-            crate::credentials::set("kg_token", &token).map_err(|e| {
+            let mode = active_mode_from_db(&conn);
+            let keys = kg_keys(mode);
+            crate::kugou::set_account(token, userid);
+            crate::credentials::set(keys.token, token).map_err(|e| {
                 crate::i18n::pick(
                     format!("登录成功但凭据保存失败: {e}"),
                     format!("Signed in, but failed to save credentials: {e}"),
                 )
             })?;
-            db::set_setting(&conn, "kg_userid", userid);
+            db::set_setting(&conn, keys.userid, userid);
             if let Some(nick) = &r.nickname {
-                db::set_setting(&conn, "kg_nickname", nick);
+                db::set_setting(&conn, keys.nickname, nick);
             }
             if let Some(vt) = r.vip_type {
-                db::set_setting(&conn, "kg_vip_type", &vt.to_string());
+                db::set_setting(&conn, keys.vip_type, &vt.to_string());
             }
         }
     }
@@ -295,22 +409,80 @@ pub async fn kugou_qr_check(
 #[tauri::command]
 pub async fn kugou_status(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
     let conn = state.db.lock();
-    let token = crate::credentials::get("kg_token").unwrap_or_default();
-    let nickname = db::get_setting(&conn, "kg_nickname").unwrap_or_default();
-    Ok(json!({ "loggedIn": !token.is_empty(), "nickname": nickname }))
+    Ok(kg_status_json(&conn))
+}
+
+#[tauri::command]
+pub async fn kugou_set_mode(
+    state: State<'_, AppState>,
+    mode: String,
+) -> Result<serde_json::Value, String> {
+    if !matches!(mode.as_str(), "standard" | "lite") {
+        return Err(crate::i18n::pick("无效的酷狗模式", "Invalid KuGou mode").into());
+    }
+    let parsed = crate::kugou::KgMode::from_str(&mode);
+    crate::kugou::set_mode(parsed);
+    let snap = {
+        let conn = state.db.lock();
+        db::set_setting(&conn, "kg_mode", parsed.as_str());
+        kg_status_json(&conn)
+    };
+    Ok(snap)
+}
+
+#[tauri::command]
+pub async fn kugou_set_auto_checkin(
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> Result<(), String> {
+    let conn = state.db.lock();
+    db::set_setting(&conn, "kg_lite_auto_checkin", if enabled { "true" } else { "false" });
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn kugou_checkin(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    today: Option<String>,
+    tomorrow: Option<String>,
+) -> Result<crate::kugou::KgCheckinResult, String> {
+    let task_app = app.clone();
+    let res = super::blocking(move || {
+        let st = task_app.state::<AppState>();
+        let (token, userid) = kg_prepare(&st);
+        crate::kugou::claim_daily_vip(&token, &userid, today, tomorrow)
+    })
+    .await?;
+    if res.status == "success" || res.status == "already_claimed" {
+        let conn = state.db.lock();
+        db::set_setting(&conn, "kg_lite_checkin_date", &res.today);
+        db::set_setting(&conn, "kg_lite_checkin_msg", &res.message);
+    } else if res.status == "failed" {
+        let conn = state.db.lock();
+        db::set_setting(&conn, "kg_lite_checkin_msg", &res.message);
+    }
+    Ok(res)
 }
 
 #[tauri::command]
 pub async fn kugou_logout(state: State<'_, AppState>) -> Result<(), String> {
-    {
+    let keys = {
         let conn = state.db.lock();
-        db::set_setting(&conn, "kg_userid", "");
-        db::set_setting(&conn, "kg_nickname", "");
-        db::set_setting(&conn, "kg_vip_type", "");
-    }
+        let mode = active_mode_from_db(&conn);
+        let keys = kg_keys(mode);
+        db::set_setting(&conn, keys.userid, "");
+        db::set_setting(&conn, keys.nickname, "");
+        db::set_setting(&conn, keys.vip_type, "");
+        if mode == crate::kugou::KgMode::Lite {
+            db::set_setting(&conn, "kg_lite_checkin_date", "");
+            db::set_setting(&conn, "kg_lite_checkin_msg", "");
+        }
+        keys
+    };
     crate::kugou::set_account("", "");
-    super::blocking(|| {
-        crate::credentials::clear("kg_token");
+    super::blocking(move || {
+        crate::credentials::clear(keys.token);
         Ok(())
     })
     .await

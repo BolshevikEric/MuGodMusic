@@ -121,7 +121,27 @@ export function installMockTauri() {
         case "qq_status":
         case "bilibili_status":
         case "kugou_status":
-          return { loggedIn: false, nickname: "" };
+          return {
+            loggedIn: false,
+            nickname: "",
+            mode: "standard",
+            autoCheckin: true,
+            checkedInToday: false,
+            lastCheckinDate: "",
+            lastCheckinMsg: "",
+          };
+        case "kugou_set_mode":
+          return {
+            loggedIn: false,
+            nickname: "",
+            mode: (args as { mode?: string } | undefined)?.mode === "lite" ? "lite" : "standard",
+            autoCheckin: true,
+            checkedInToday: false,
+            lastCheckinDate: "",
+            lastCheckinMsg: "",
+          };
+        case "kugou_checkin":
+          return { status: "need_login", message: "请先扫码登录", today: "2026-12-04" };
         case "get_play_state":
           return nowPlaying;
         case "get_scan_state":
@@ -149,6 +169,7 @@ export function installMockTauri() {
           return [{ id: "MONITOR-1", name: "Display 1", primary: true, has_taskbar: true }];
         case "netease_search_playlists":
         case "qq_search_playlists":
+        case "kugou_search_playlists":
           return { total: 0, playlists: [] };
         case "resolve_online_playlist_link":
           return null;

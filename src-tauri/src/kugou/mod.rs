@@ -20,6 +20,7 @@ use num_bigint::BigUint;
 use rand::Rng;
 use serde::Serialize;
 use std::io::Read;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::Duration;
 
 pub const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
@@ -27,11 +28,86 @@ pub const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.
 const ANDROID_UA: &str = "Android15-1070-11083-46-0-DiscoveryDRADProtocol-wifi";
 const TIMEOUT: Duration = Duration::from_secs(12);
 const SALT_ANDROID: &str = "OIlwieks28dk2k092lksi2UIkp";
+const SALT_LITE_ANDROID: &str = "LnT6xpN3khm36zse0QzvmgTZ3waWdRSA";
 const SALT_WEB: &str = "NVPh5oo715z5DIWAeQlhMDsWXXQV4hwt";
 /// /v5/url 的 key 盐（tracker 取链接签名）
 const SALT_URL_KEY: &str = "57ae12eb6890223e355ccfcb74edf70d";
+const SALT_LITE_URL_KEY: &str = "185672dd44712f60bb1736df5a377e82";
 const APPID: &str = "1005";
 const CLIENTVER: &str = "20489";
+const LITE_APPID: &str = "3116";
+const LITE_CLIENTVER: &str = "11440";
+
+/// 酷狗接口模式：标准版（1005）与概念版（3116 / lite）。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u8)]
+pub enum KgMode {
+    Standard = 0,
+    Lite = 1,
+}
+
+impl KgMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            KgMode::Standard => "standard",
+            KgMode::Lite => "lite",
+        }
+    }
+
+    pub fn from_str(s: &str) -> Self {
+        if s.trim().eq_ignore_ascii_case("lite") {
+            KgMode::Lite
+        } else {
+            KgMode::Standard
+        }
+    }
+
+    pub fn index(self) -> usize {
+        self as usize
+    }
+}
+
+static ACTIVE_MODE: AtomicU8 = AtomicU8::new(KgMode::Standard as u8);
+
+pub fn set_mode(mode: KgMode) {
+    ACTIVE_MODE.store(mode as u8, Ordering::SeqCst);
+}
+
+pub fn current_mode() -> KgMode {
+    if ACTIVE_MODE.load(Ordering::SeqCst) == KgMode::Lite as u8 {
+        KgMode::Lite
+    } else {
+        KgMode::Standard
+    }
+}
+
+pub(super) fn active_appid() -> &'static str {
+    match current_mode() {
+        KgMode::Standard => APPID,
+        KgMode::Lite => LITE_APPID,
+    }
+}
+
+pub(super) fn active_clientver() -> &'static str {
+    match current_mode() {
+        KgMode::Standard => CLIENTVER,
+        KgMode::Lite => LITE_CLIENTVER,
+    }
+}
+
+pub(super) fn active_salt_android() -> &'static str {
+    match current_mode() {
+        KgMode::Standard => SALT_ANDROID,
+        KgMode::Lite => SALT_LITE_ANDROID,
+    }
+}
+
+pub(super) fn active_salt_url_key() -> &'static str {
+    match current_mode() {
+        KgMode::Standard => SALT_URL_KEY,
+        KgMode::Lite => SALT_LITE_URL_KEY,
+    }
+}
 
 fn md5_hex(s: &str) -> String {
     let mut h = Md5::new();
@@ -53,12 +129,14 @@ mod lyrics;
 mod search;
 mod url;
 mod user;
+mod vip;
 pub use browse::{playlist_tracks, random_playlist, toplist_tracks, toplists};
 pub use device::{current_dfid, current_mid, register_dev, set_account, set_device};
 pub use lyrics::lyric;
-pub use search::{enrich_hashes, search};
+pub use search::{enrich_hashes, search, search_playlists, KgPlaylistSearchResult};
 pub use url::{last_hires_error, song_url};
 pub use user::{KgUserPlaylist, qr_check, qr_create, user_playlists};
+pub use vip::{claim_daily_vip, default_today_tomorrow, KgCheckinResult};
 use device::*;
 // ---------- HTTP 基础 ----------
 
@@ -140,11 +218,15 @@ fn get_json(url: &str, referer: &str, ua: &str, what: &str) -> Result<serde_json
 /// 注意必须对 key 排序而非对整个 "k=v" 串排序：/v5/url 同时带设备
 /// clientver 与取链 clientver 两个同名参数，按值排序会得到不同顺序，
 /// 服务端验签直接报参数错误。
-fn sign_android(pairs: &[(String, String)], data: &str) -> String {
+fn sign_android_with(salt: &str, pairs: &[(String, String)], data: &str) -> String {
     let mut kv: Vec<(String, String)> = pairs.to_vec();
     kv.sort_by(|a, b| a.0.cmp(&b.0)); // sort_by 稳定：重复 key 保持插入顺序
     let s: String = kv.iter().map(|(k, v)| format!("{k}={v}")).collect();
-    md5_hex(&format!("{SALT_ANDROID}{s}{data}{SALT_ANDROID}"))
+    md5_hex(&format!("{salt}{s}{data}{salt}"))
+}
+
+fn sign_android(pairs: &[(String, String)], data: &str) -> String {
+    sign_android_with(active_salt_android(), pairs, data)
 }
 
 /// Web 端签名（登录接口）：盐 + 排序 "k=v" 拼接 + 盐
@@ -174,80 +256,15 @@ fn gateway_ex(
     body: Option<&serde_json::Value>,
     extra_headers: &[(&str, &str)],
 ) -> Result<serde_json::Value, String> {
-    let dfid = dfid_of();
-    let clienttime = now_secs().to_string();
-    let mut pairs: Vec<(String, String)> = vec![
-        ("dfid".into(), dfid.clone()),
-        ("mid".into(), mid_of()),
-        ("uuid".into(), "-".into()),
-        ("appid".into(), APPID.into()),
-        ("clientver".into(), CLIENTVER.into()),
-        ("clienttime".into(), clienttime.clone()),
-    ];
-    // extra 按名覆盖默认参数（与参考实现的 Object.assign 语义一致）：
-    // /v5/url 的取链 clientver=11430 必须覆盖设备默认 20489，否则出现
-    // 重复参数，服务端直接报参数错误
-    for (k, v) in extra.iter() {
-        match pairs.iter_mut().find(|(ek, _)| ek == k) {
-            Some(slot) => slot.1 = v.clone(),
-            None => pairs.push((k.clone(), v.clone())),
-        }
-    }
-    let data = body
-        .map(|b| serde_json::to_string(b).unwrap_or_default())
-        .unwrap_or_default();
-    pairs.push(("signature".into(), sign_android(&pairs, &data)));
-
-    let query = pairs
-        .iter()
-        .map(|(k, v)| format!("{k}={}", form_encode(v)))
-        .collect::<Vec<_>>()
-        .join("&");
-    let url = format!("https://gateway.kugou.com{path}?{query}");
-
-    let mid = mid_of();
-    // 传输级错误自动重试一次（issue#8-2）：在闭包内取最新 shared_agent，
-    // 以便断网/切代理重建连接池后重试走新池
-    let resp = crate::net::with_retry_raw(|| {
-        let agent = crate::net::shared_agent();
-        let mut req = match body {
-            Some(_) => agent.post(&url),
-            None => agent.get(&url),
-        }
-        .set("User-Agent", ANDROID_UA)
-        .set("dfid", &dfid)
-        .set("clienttime", &clienttime)
-        .set("mid", &mid)
-        .set("kg-rc", "1")
-        .set("kg-thash", "5d816a0")
-        .set("kg-rec", "1")
-        .set("kg-rf", "B9EDA08A64250DEFFBCADDEE00F8F25F")
-        .timeout(TIMEOUT);
-        if !router.is_empty() {
-            req = req.set("x-router", router);
-        }
-        for (k, v) in extra_headers {
-            req = req.set(k, v);
-        }
-        if let Some(b) = body {
-            req.set("Content-Type", "application/json")
-                .send_string(&serde_json::to_string(b).unwrap_or_default())
-        } else {
-            req.call()
-        }
-    });
-    let text = match resp {
-        Ok(r) => read_body(r)?,
-        Err(ureq::Error::Status(_, r)) => read_body(r)?,
-        Err(e) => {
-            let msg = crate::net::sanitize_err(&e);
-            return Err(format!(
-                "{}: {msg}",
-                crate::i18n::pick("酷狗网关请求失败", "Kugou gateway request failed")
-            ));
-        }
-    };
-    let v = parse_json(&text, crate::i18n::pick("酷狗网关响应", "Kugou gateway response"))?;
+    let v = gateway_request(
+        "https://gateway.kugou.com",
+        body.is_some(),
+        path,
+        router,
+        extra,
+        body,
+        extra_headers,
+    )?;
     if v.get("status").and_then(|s| s.as_i64()) == Some(0) {
         let msg = v
             .get("error_msg")
@@ -264,6 +281,109 @@ fn gateway_ex(
         });
     }
     Ok(v)
+}
+
+/// 底层网关请求（不把 status==0 直接转 Err，供需要解析业务错误码如 131001 的接口使用）。
+pub(super) fn gateway_request(
+    base_url: &str,
+    is_post: bool,
+    path: &str,
+    router: &str,
+    extra: &[(String, String)],
+    body: Option<&serde_json::Value>,
+    extra_headers: &[(&str, &str)],
+) -> Result<serde_json::Value, String> {
+    let dfid = dfid_of();
+    let clienttime = now_secs().to_string();
+    let mut pairs: Vec<(String, String)> = vec![
+        ("dfid".into(), dfid.clone()),
+        ("mid".into(), mid_of()),
+        ("uuid".into(), "-".into()),
+        ("appid".into(), active_appid().into()),
+        ("clientver".into(), active_clientver().into()),
+        ("clienttime".into(), clienttime.clone()),
+    ];
+    // extra 按名覆盖默认参数（与参考实现的 Object.assign 语义一致）：
+    // /v5/url 的取链 clientver=11430 必须覆盖设备默认，否则出现重复参数报参数错误
+    for (k, v) in extra.iter() {
+        match pairs.iter_mut().find(|(ek, _)| ek == k) {
+            Some(slot) => slot.1 = v.clone(),
+            None => pairs.push((k.clone(), v.clone())),
+        }
+    }
+    let data = body
+        .map(|b| serde_json::to_string(b).unwrap_or_default())
+        .unwrap_or_default();
+    pairs.push(("signature".into(), sign_android(&pairs, &data)));
+
+    let query = pairs
+        .iter()
+        .map(|(k, v)| format!("{k}={}", form_encode(v)))
+        .collect::<Vec<_>>()
+        .join("&");
+    let url = format!("{base_url}{path}?{query}");
+
+    let mid = mid_of();
+    let custom_ua = extra_headers
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("user-agent"))
+        .map(|(_, v)| *v)
+        .unwrap_or(ANDROID_UA);
+    let custom_ct = extra_headers
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("content-type"))
+        .map(|(_, v)| *v);
+    // 传输级错误自动重试一次（issue#8-2）：在闭包内取最新 shared_agent，
+    // 以便断网/切代理重建连接池后重试走新池
+    let resp = crate::net::with_retry_raw(|| {
+        let agent = crate::net::shared_agent();
+        let mut req = if is_post {
+            agent.post(&url)
+        } else {
+            agent.get(&url)
+        }
+        .set("User-Agent", custom_ua)
+        .set("dfid", &dfid)
+        .set("clienttime", &clienttime)
+        .set("mid", &mid)
+        .set("kg-rc", "1")
+        .set("kg-thash", "5d816a0")
+        .set("kg-rec", "1")
+        .set("kg-rf", "B9EDA08A64250DEFFBCADDEE00F8F25F")
+        .timeout(TIMEOUT);
+        if !router.is_empty() {
+            req = req.set("x-router", router);
+        }
+        for (k, v) in extra_headers {
+            if !k.eq_ignore_ascii_case("user-agent") && !k.eq_ignore_ascii_case("content-type") {
+                req = req.set(k, v);
+            }
+        }
+        if let Some(b) = body {
+            req.set("Content-Type", custom_ct.unwrap_or("application/json"))
+                .send_string(&serde_json::to_string(b).unwrap_or_default())
+        } else if is_post {
+            req.set(
+                "Content-Type",
+                custom_ct.unwrap_or("application/x-www-form-urlencoded"),
+            )
+            .send_string("")
+        } else {
+            req.call()
+        }
+    });
+    let text = match resp {
+        Ok(r) => read_body(r)?,
+        Err(ureq::Error::Status(_, r)) => read_body(r)?,
+        Err(e) => {
+            let msg = crate::net::sanitize_err(&e);
+            return Err(format!(
+                "{}: {msg}",
+                crate::i18n::pick("酷狗网关请求失败", "Kugou gateway request failed")
+            ));
+        }
+    };
+    parse_json(&text, crate::i18n::pick("酷狗网关响应", "Kugou gateway response"))
 }
 
 // ---------- 数据模型 ----------
@@ -384,6 +504,65 @@ mod tests {
         assert_eq!(url_ext("https://a.b/x/file.mp3?k=v"), "mp3");
         assert_eq!(url_ext("https://a.b/x/file"), "mp3");
         assert_eq!(url_ext("https://a.b/x/file.flac"), "flac");
+    }
+
+    #[test]
+    fn lite_mode_and_sign_vectors() {
+        assert_eq!(KgMode::from_str("lite"), KgMode::Lite);
+        assert_eq!(KgMode::from_str("standard"), KgMode::Standard);
+        assert_eq!(KgMode::from_str("unknown"), KgMode::Standard);
+
+        let pairs = vec![
+            ("appid".to_string(), LITE_APPID.to_string()),
+            ("clientver".to_string(), LITE_CLIENTVER.to_string()),
+        ];
+        assert_eq!(
+            sign_android_with(SALT_LITE_ANDROID, &pairs, "{\"a\":1}"),
+            md5_hex("LnT6xpN3khm36zse0QzvmgTZ3waWdRSAappid=3116clientver=11440{\"a\":1}LnT6xpN3khm36zse0QzvmgTZ3waWdRSA")
+        );
+
+        let (today, tomorrow) = default_today_tomorrow();
+        assert_eq!(today.len(), 10);
+        assert_eq!(tomorrow.len(), 10);
+        assert!(tomorrow > today);
+    }
+
+    #[test]
+    #[ignore] // 需要网络
+    fn test_lite_search_and_playlist_search() {
+        // 标准版歌单搜索
+        set_mode(KgMode::Standard);
+        let std_songs = search("晴天", 1).expect("standard search failed");
+        assert!(!std_songs.is_empty());
+        let std_pls = search_playlists("晴天", 1).expect("standard playlist search failed");
+        assert!(!std_pls.playlists.is_empty());
+
+        // 概念版设备注册 + 扫码二维码生成 + 歌曲搜索 + 歌单搜索 + 歌单详情
+        set_mode(KgMode::Lite);
+        let dfid = register_dev().unwrap_or_else(|e| {
+            eprintln!("lite register_dev rate-limited/empty ({e}), using dfid_of fallback");
+            dfid_of()
+        });
+        assert_eq!(dfid.len(), 24, "lite dfid 应为 24 位");
+        let (qr_key, qr_img) = qr_create().expect("lite qr_create failed");
+        assert!(!qr_key.is_empty());
+        assert!(qr_img.starts_with("data:image/png;base64,"));
+        let lite_songs = search("晴天", 1).expect("lite search failed");
+        assert!(!lite_songs.is_empty());
+        let lite_pls = search_playlists("晴天", 1).expect("lite playlist search failed");
+        assert!(!lite_pls.playlists.is_empty());
+        let detail = playlist_tracks(&lite_pls.playlists[0].id).expect("lite playlist_tracks failed");
+        assert!(!detail.songs.is_empty());
+        println!(
+            "✓ lite ok: dfid={dfid} std_songs={} std_pls={} lite_songs={} lite_pls={} first_pl_tracks={}",
+            std_songs.len(),
+            std_pls.playlists.len(),
+            lite_songs.len(),
+            lite_pls.playlists.len(),
+            detail.songs.len(),
+        );
+        // 恢复默认模式，避免影响同进程其它用例
+        set_mode(KgMode::Standard);
     }
 
     #[test]

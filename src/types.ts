@@ -161,6 +161,34 @@ export interface KgPublicPlaylist {
   songs: KgSong[];
 }
 
+export type KgMode = "standard" | "lite";
+
+export interface KgPlaylistItem {
+  id: string;
+  name: string;
+  cover: string;
+  songCount: number;
+  playCount: number;
+  creator: string;
+}
+
+export interface KgStatusPayload {
+  loggedIn: boolean;
+  nickname: string;
+  mode: KgMode;
+  autoCheckin: boolean;
+  checkedInToday: boolean;
+  lastCheckinDate: string;
+  lastCheckinMsg: string;
+}
+
+export interface KgCheckinResult {
+  status: "success" | "already_claimed" | "need_login" | "failed";
+  message: string;
+  today: string;
+  vipExpire?: string | null;
+}
+
 /** Navidrome（Subsonic）歌曲条目 */
 export interface NdSong {
   id: string;
@@ -398,6 +426,10 @@ export interface OnlineNavSnapshot {
   kugouResults: KgSong[];
   kugouSearched: boolean;
   kugouPage: number;
+  kugouPlaylists?: KgPlaylistItem[];
+  kugouPlaylistSearched?: boolean;
+  kugouPlaylistPage?: number;
+  kugouPlaylistHasMore?: boolean;
 }
 
 export interface ScanState {

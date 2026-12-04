@@ -143,10 +143,10 @@ fn fetch_privilege_hashes_uncached(
     _album_audio_id: u64,
 ) -> PrivilegeHashes {
     let body = serde_json::json!({
-        "appid": APPID.parse::<i64>().unwrap_or(1005),
+        "appid": active_appid().parse::<i64>().unwrap_or(1005),
         "area_code": 1,
         "behavior": "play",
-        "clientver": CLIENTVER.parse::<i64>().unwrap_or(20489),
+        "clientver": active_clientver().parse::<i64>().unwrap_or(20489),
         "need_hash_offset": 1,
         "relate": 1,
         "support_verify": 1,
@@ -407,27 +407,37 @@ fn song_url_v5(
     let fetch_with_ids = |q: &str, h: &str, tier: &'static str, aid: u64, albid: u64| -> Result<(String, String, &'static str), String> {
         // 每次请求动态取当前 mid：20028 触发 re_register 换新设备后，重试必须用新 mid 签 key
         let mid = mid_of();
+        let is_lite = current_mode() == KgMode::Lite;
+        let appid = active_appid();
+        let salt_key = active_salt_url_key();
+        let page_id = if is_lite { "967177915" } else { "151369488" };
+        let pid = if is_lite { "411" } else { "2" };
+        let ppage_id = if is_lite {
+            "356753938,823673182,967485191"
+        } else {
+            "463467626,350369493,788954147"
+        };
         let extra = vec![
             ("album_id".into(), albid.to_string()),
             ("area_code".into(), "1".into()),
             ("hash".into(), h.to_string()),
             ("ssa_flag".into(), "is_fromtrack".into()),
             ("version".into(), "11430".into()),
-            ("page_id".into(), "151369488".into()),
+            ("page_id".into(), page_id.into()),
             ("quality".into(), q.to_string()),
             ("album_audio_id".into(), aid.to_string()),
             ("behavior".into(), "play".into()),
-            ("pid".into(), "2".into()),
+            ("pid".into(), pid.into()),
             ("cmd".into(), "26".into()),
             ("pidversion".into(), "3001".into()),
             ("IsFreePart".into(), "0".into()),
-            ("ppage_id".into(), "463467626,350369493,788954147".into()),
+            ("ppage_id".into(), ppage_id.into()),
             ("cdnBackup".into(), "1".into()),
             ("module".into(), String::new()),
             ("clientver".into(), "11430".into()),
             (
                 "key".into(),
-                md5_hex(&format!("{h}{SALT_URL_KEY}{APPID}{mid}{userid}")),
+                md5_hex(&format!("{h}{salt_key}{appid}{mid}{userid}")),
             ),
             ("token".into(), token.to_string()),
             ("userid".into(), userid.to_string()),

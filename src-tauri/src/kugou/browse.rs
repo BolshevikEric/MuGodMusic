@@ -142,12 +142,15 @@ fn song_from_kmr(t: &serde_json::Value) -> Option<KgSong> {
 /// 歌单推荐页（specialrec 服务）：返回 (分类下歌单, 是否还有更多)
 pub(super) fn special_recommend(category_id: i64, page: i64) -> Result<Vec<KgPublicPlaylist>, String> {
     let clienttime = now_secs().to_string();
+    let appid = active_appid();
+    let clientver = active_clientver();
+    let salt = active_salt_android();
     // key = MD5(appid + 盐 + clientver + clienttime)
-    let key = md5_hex(&format!("{APPID}{SALT_ANDROID}{CLIENTVER}{clienttime}"));
+    let key = md5_hex(&format!("{appid}{salt}{clientver}{clienttime}"));
     let body = serde_json::json!({
-        "appid": APPID.parse::<i64>().unwrap_or(1005),
+        "appid": appid.parse::<i64>().unwrap_or(1005),
         "mid": mid_of(),
-        "clientver": CLIENTVER.parse::<i64>().unwrap_or(20489),
+        "clientver": clientver.parse::<i64>().unwrap_or(20489),
         "platform": "android",
         "clienttime": clienttime,
         "userid": 0,
@@ -302,10 +305,10 @@ fn privilege_map(
     let mut out = std::collections::HashMap::new();
     for batch in items.chunks(30) {
         let body = serde_json::json!({
-            "appid": APPID.parse::<i64>().unwrap_or(1005),
+            "appid": active_appid().parse::<i64>().unwrap_or(1005),
             "area_code": 1,
             "behavior": "play",
-            "clientver": CLIENTVER.parse::<i64>().unwrap_or(20489),
+            "clientver": active_clientver().parse::<i64>().unwrap_or(20489),
             "need_hash_offset": 1,
             "relate": 1,
             "support_verify": 1,

@@ -41,9 +41,19 @@ type Fields = Pick<
   | "kugouSearched"
   | "kugouPage"
   | "kugouHasMore"
+  | "kugouPlaylists"
+  | "kugouPlaylistSearching"
+  | "kugouPlaylistSearched"
+  | "kugouPlaylistPage"
+  | "kugouPlaylistHasMore"
   | "kugouCache"
   | "kugouLoggedIn"
   | "kugouNickname"
+  | "kugouMode"
+  | "kugouAutoCheckin"
+  | "kugouCheckedInToday"
+  | "kugouLastCheckinMsg"
+  | "kugouCheckinBusy"
   | "biliCache"
   | "ndCache"
   | "biliLoggedIn"
@@ -78,7 +88,11 @@ type Fields = Pick<
   | "qqSetLogin"
   | "qqLogout"
   | "kugouSearch"
+  | "kugouSearchPlaylists"
   | "kugouRefreshStatus"
+  | "kugouSetMode"
+  | "kugouSetAutoCheckin"
+  | "kugouCheckin"
   | "kugouSetLogin"
   | "kugouLogout"
   | "playNetease"
@@ -100,7 +114,7 @@ type Fields = Pick<
 
 /** 搜索请求代次（按源及类型）：新请求使同通道在途旧响应作废，防止旧响应后到覆盖新结果 */
 const searchGen: Record<
-  "netease" | "qq" | "kugou" | "neteasePlaylist" | "qqPlaylist",
+  "netease" | "qq" | "kugou" | "neteasePlaylist" | "qqPlaylist" | "kugouPlaylist",
   number
 > = {
   netease: 0,
@@ -108,6 +122,7 @@ const searchGen: Record<
   kugou: 0,
   neteasePlaylist: 0,
   qqPlaylist: 0,
+  kugouPlaylist: 0,
 };
 /** 网易云搜索已请求条数（去重后 results.length 会小于服务端已消费数，
  *  直接用 length 当 offset 会基准漂移、反复拉同一批重复条目） */
@@ -123,7 +138,7 @@ function dedupeAppend<T extends { id: string | number }>(old: T[], add: T[]): T[
 
 /** 加载更多进行中标记（按通道隔离） */
 const loadMoreBusy: Record<
-  "netease" | "qq" | "kugou" | "neteasePlaylist" | "qqPlaylist",
+  "netease" | "qq" | "kugou" | "neteasePlaylist" | "qqPlaylist" | "kugouPlaylist",
   boolean
 > = {
   netease: false,
@@ -131,6 +146,7 @@ const loadMoreBusy: Record<
   kugou: false,
   neteasePlaylist: false,
   qqPlaylist: false,
+  kugouPlaylist: false,
 };
 /** 下载串行队列：download://progress 是单通道事件、download 是单槽状态，
  *  并发下载会互抢进度条，且同名文件并发写会损坏——排成队依次执行。
@@ -210,9 +226,19 @@ export const createOnlineSlice: StateCreator<Store, [], [], Fields> = (set, get)
   kugouSearched: false,
   kugouPage: 1,
   kugouHasMore: false,
+  kugouPlaylists: [],
+  kugouPlaylistSearching: false,
+  kugouPlaylistSearched: false,
+  kugouPlaylistPage: 1,
+  kugouPlaylistHasMore: false,
   kugouCache: {},
   kugouLoggedIn: false,
   kugouNickname: "",
+  kugouMode: "standard",
+  kugouAutoCheckin: true,
+  kugouCheckedInToday: false,
+  kugouLastCheckinMsg: "",
+  kugouCheckinBusy: false,
 
   biliCache: {},
   ndCache: {},
@@ -554,11 +580,157 @@ export const createOnlineSlice: StateCreator<Store, [], [], Fields> = (set, get)
     }
   },
 
+  async kugouSearchPlaylists(kw, append = false) {
+    const keyword = kw.trim();
+    if (!keyword) return;
+    if (append) {
+      if (loadMoreBusy.kugouPlaylist) return;
+      loadMoreBusy.kugouPlaylist = true;
+    } else {
+      loadMoreBusy.kugouPlaylist = false;
+    }
+    const gen = ++searchGen.kugouPlaylist;
+    set(
+      append
+        ? { kugouPlaylistSearching: true }
+        : {
+            kugouPlaylistSearching: true,
+            kugouPlaylistSearched: true,
+            kugouPlaylists: [],
+            kugouPlaylistPage: 1,
+            kugouPlaylistHasMore: false,
+          }
+    );
+    try {
+      const page = append ? get().kugouPlaylistPage + 1 : 1;
+      const r = await api.kugouSearchPlaylists(keyword, page);
+      if (gen !== searchGen.kugouPlaylist) return;
+      set((s) => {
+        const nextList = append ? dedupeAppend(s.kugouPlaylists, r.playlists) : r.playlists;
+        return {
+          kugouPlaylists: nextList,
+          kugouPlaylistSearching: false,
+          kugouPlaylistPage: page,
+          kugouPlaylistHasMore:
+            r.playlists.length >= 30 || (r.total > 0 && nextList.length < r.total),
+        };
+      });
+    } catch (e) {
+      if (gen === searchGen.kugouPlaylist) {
+        set({ kugouPlaylistSearching: false });
+        get().toast(String(e), "error");
+      }
+    } finally {
+      if (append && gen === searchGen.kugouPlaylist) loadMoreBusy.kugouPlaylist = false;
+    }
+  },
+
   async kugouRefreshStatus() {
     try {
       const s = await api.kugouStatus();
-      set({ kugouLoggedIn: s.loggedIn, kugouNickname: s.nickname });
+      set({
+        kugouLoggedIn: s.loggedIn,
+        kugouNickname: s.nickname,
+        kugouMode: s.mode ?? "standard",
+        kugouAutoCheckin: s.autoCheckin ?? true,
+        kugouCheckedInToday: s.checkedInToday ?? false,
+        kugouLastCheckinMsg: s.lastCheckinMsg ?? "",
+      });
     } catch {}
+  },
+
+  async kugouSetMode(mode) {
+    if (mode === get().kugouMode) return;
+    try {
+      const s = await api.kugouSetMode(mode);
+      resetVipFailStreak();
+      set((cur) => {
+        const unavailable = Object.fromEntries(
+          Object.entries(cur.unavailable).filter(([k]) => !k.startsWith("kugou:"))
+        );
+        return {
+          kugouMode: s.mode,
+          kugouLoggedIn: s.loggedIn,
+          kugouNickname: s.nickname,
+          kugouAutoCheckin: s.autoCheckin,
+          kugouCheckedInToday: s.checkedInToday,
+          kugouLastCheckinMsg: s.lastCheckinMsg,
+          unavailable,
+        };
+      });
+      get().toast(
+        mode === "lite"
+          ? tr("已切换为酷狗概念版", "Switched to KuGou Lite")
+          : tr("已切换为酷狗标准版", "Switched to KuGou Standard"),
+        "info"
+      );
+      if (s.mode === "lite" && s.loggedIn && s.autoCheckin && !s.checkedInToday) {
+        void get().kugouCheckin({ quiet: true });
+      }
+    } catch (e) {
+      get().toast(String(e), "error");
+    }
+  },
+
+  async kugouSetAutoCheckin(enabled) {
+    const prev = get().kugouAutoCheckin;
+    set({ kugouAutoCheckin: enabled });
+    try {
+      await api.kugouSetAutoCheckin(enabled);
+      if (
+        enabled &&
+        get().kugouMode === "lite" &&
+        get().kugouLoggedIn &&
+        !get().kugouCheckedInToday
+      ) {
+        void get().kugouCheckin({ quiet: true });
+      }
+    } catch (e) {
+      set({ kugouAutoCheckin: prev });
+      get().toast(String(e), "error");
+    }
+  },
+
+  async kugouCheckin(opts) {
+    if (get().kugouCheckinBusy) return;
+    if (get().kugouMode !== "lite") {
+      if (!opts?.quiet) {
+        get().toast(
+          tr("请先切换到酷狗概念版模式", "Please switch to KuGou Lite mode first"),
+          "info"
+        );
+      }
+      return;
+    }
+    const fmtDate = (d: Date) => {
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, "0");
+      const day = String(d.getDate()).padStart(2, "0");
+      return `${y}-${m}-${day}`;
+    };
+    const now = new Date();
+    const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+    set({ kugouCheckinBusy: true });
+    try {
+      const r = await api.kugouCheckin(fmtDate(now), fmtDate(next));
+      const ok = r.status === "success" || r.status === "already_claimed";
+      set((s) => ({
+        kugouCheckinBusy: false,
+        kugouCheckedInToday: ok ? true : s.kugouCheckedInToday,
+        kugouLastCheckinMsg: r.vipExpire ? `${r.message}（${r.vipExpire}）` : r.message,
+      }));
+      if (!opts?.quiet) {
+        get().toast(
+          r.vipExpire ? `${r.message}（${tr("VIP 到期", "Expires")} ${r.vipExpire}）` : r.message,
+          ok ? "success" : "error"
+        );
+      } else if (r.status === "success") {
+        get().toast(r.message, "success");
+      }
+    } catch (e) {
+      set({ kugouCheckinBusy: false });
+      if (!opts?.quiet) get().toast(String(e), "error");
+    }
   },
 
   kugouSetLogin(loggedIn, nickname) {
@@ -568,7 +740,14 @@ export const createOnlineSlice: StateCreator<Store, [], [], Fields> = (set, get)
       const unavailable = Object.fromEntries(
         Object.entries(s.unavailable).filter(([k]) => !k.startsWith("kugou:"))
       );
-      return { kugouLoggedIn: loggedIn, kugouNickname: nickname, unavailable };
+      return {
+        kugouLoggedIn: loggedIn,
+        kugouNickname: nickname,
+        unavailable,
+        ...(!loggedIn && s.kugouMode === "lite"
+          ? { kugouCheckedInToday: false, kugouLastCheckinMsg: "" }
+          : {}),
+      };
     });
   },
 

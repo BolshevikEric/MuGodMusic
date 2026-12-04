@@ -28,10 +28,11 @@ fn cache() -> &'static RwLock<HashMap<String, Option<String>>> {
 const SERVICE: &str = "RustMusic";
 
 /// 走 keyring 的 token 键
-const KEYS: [&str; 6] = [
+const KEYS: [&str; 7] = [
     "qq_musickey",
     "qq_session",
     "kg_token",
+    "kg_lite_token",
     "netease_music_u",
     "bili_sessdata",
     "bili_buvid3",

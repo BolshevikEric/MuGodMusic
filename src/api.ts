@@ -198,6 +198,11 @@ export const api = {
   qqLyric: (songmid: string) => invoke<LyricsPayload>("qq_lyric", { songmid }),
   kugouSearch: (keyword: string, page: number) =>
     invoke<{ songs: import("./types").KgSong[] }>("kugou_search", { keyword, page }),
+  kugouSearchPlaylists: (keyword: string, page: number) =>
+    invoke<{ total: number; playlists: import("./types").KgPlaylistItem[] }>(
+      "kugou_search_playlists",
+      { keyword, page },
+    ),
   kugouPlay: (track: {
     hash: string;
     title: string;
@@ -216,7 +221,13 @@ export const api = {
   kugouQrCreate: () => invoke<{ key: string; qr: string }>("kugou_qr_create"),
   kugouQrCheck: (key: string) =>
     invoke<{ status: string; nickname?: string }>("kugou_qr_check", { key }),
-  kugouStatus: () => invoke<{ loggedIn: boolean; nickname: string }>("kugou_status"),
+  kugouStatus: () => invoke<import("./types").KgStatusPayload>("kugou_status"),
+  kugouSetMode: (mode: import("./types").KgMode) =>
+    invoke<import("./types").KgStatusPayload>("kugou_set_mode", { mode }),
+  kugouSetAutoCheckin: (enabled: boolean) =>
+    invoke<void>("kugou_set_auto_checkin", { enabled }),
+  kugouCheckin: (today?: string, tomorrow?: string) =>
+    invoke<import("./types").KgCheckinResult>("kugou_checkin", { today, tomorrow }),
   kugouLogout: () => invoke<void>("kugou_logout"),
   kugouToplists: () =>
     invoke<{ toplists: import("./types").KgToplist[] }>("kugou_toplists"),

@@ -8,14 +8,205 @@ use super::*;
 /// 匿名请求会把 VIP 曲目整体过滤掉**（实测 pay_type==3 的歌不出现在结果
 /// 里），必须以它为主才能展示 VIP 曲目；songsearch_v2 仅按 hash 做元数据
 /// 增强（高音质文件 hash、更全的封面），失败不影响搜索结果。
+/// 主通道失败时回退网关 `/v2/search/song`（支持标准版与概念版）。
 pub fn search(keyword: &str, page: i64) -> Result<Vec<KgSong>, String> {
     let keyword = keyword.trim();
     if keyword.is_empty() {
         return Ok(vec![]);
     }
-    let mut songs = search_fallback(keyword, page)?;
+    let mut songs = match search_fallback(keyword, page) {
+        Ok(list) if !list.is_empty() => list,
+        Ok(_) => search_gateway_songs(keyword, page).unwrap_or_default(),
+        Err(err) => match search_gateway_songs(keyword, page) {
+            Ok(list) => list,
+            Err(_) => return Err(err),
+        },
+    };
     enrich_from_songsearch(&mut songs, keyword, page);
     Ok(songs)
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct KgPlaylistItem {
+    /// global_collection_id（可直接传给 playlist_tracks / kugou_import_playlist）
+    pub id: String,
+    pub name: String,
+    pub cover: String,
+    pub song_count: i64,
+    pub play_count: i64,
+    pub creator: String,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct KgPlaylistSearchResult {
+    pub total: i64,
+    pub playlists: Vec<KgPlaylistItem>,
+}
+
+/// 歌单搜索（网关 `/v1/search/special` + `x-router: complexsearch.kugou.com`）。
+pub fn search_playlists(keyword: &str, page: i64) -> Result<KgPlaylistSearchResult, String> {
+    let keyword = keyword.trim();
+    if keyword.is_empty() {
+        return Ok(KgPlaylistSearchResult {
+            total: 0,
+            playlists: vec![],
+        });
+    }
+    let page = page.max(1);
+    let extra = vec![
+        ("albumhide".into(), "0".into()),
+        ("iscorrection".into(), "1".into()),
+        ("keyword".into(), keyword.to_string()),
+        ("nocollect".into(), "0".into()),
+        ("page".into(), page.to_string()),
+        ("pagesize".into(), "30".into()),
+        ("platform".into(), "AndroidFilter".into()),
+    ];
+    let v = gateway("/v1/search/special", "complexsearch.kugou.com", &extra, None).map_err(|e| {
+        crate::i18n::pick(
+            format!("酷狗歌单搜索失败: {e}"),
+            format!("KuGou playlist search failed: {e}"),
+        )
+    })?;
+    let total = json_num(v.pointer("/data/total")) as i64;
+    let list = v
+        .pointer("/data/lists")
+        .and_then(|x| x.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let mut playlists = Vec::with_capacity(list.len());
+    for item in &list {
+        let id = item
+            .get("gid")
+            .or_else(|| item.get("global_collection_id"))
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let name = item
+            .get("specialname")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if id.is_empty() || name.is_empty() {
+            continue;
+        }
+        let cover = cover_sized(
+            item.get("img")
+                .or_else(|| item.get("flexible_cover"))
+                .and_then(|x| x.as_str())
+                .unwrap_or(""),
+            240,
+        );
+        let song_count = json_num(item.get("song_count")) as i64;
+        let play_count = {
+            let p = json_num(item.get("total_play_count"));
+            if p > 0 {
+                p as i64
+            } else {
+                json_num(item.get("play_count")) as i64
+            }
+        };
+        let creator = item
+            .get("nickname")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        playlists.push(KgPlaylistItem {
+            id,
+            name,
+            cover,
+            song_count,
+            play_count,
+            creator,
+        });
+    }
+    Ok(KgPlaylistSearchResult { total, playlists })
+}
+
+/// 网关歌曲搜索（`/v2/search/song`，concepts/lite 模式下传 `clientver=201`）
+fn search_gateway_songs(keyword: &str, page: i64) -> Result<Vec<KgSong>, String> {
+    let mut extra = vec![
+        ("keyword".into(), keyword.to_string()),
+        ("page".into(), page.max(1).to_string()),
+        ("pagesize".into(), "30".into()),
+        ("platform".into(), "AndroidFilter".into()),
+        ("iscorrection".into(), "1".into()),
+        ("privilegefilter".into(), "0".into()),
+        ("area_code".into(), "1".into()),
+        ("dopicfull".into(), "1".into()),
+    ];
+    if current_mode() == KgMode::Lite {
+        extra.push(("clientver".into(), "201".into()));
+    }
+    let v = gateway("/v2/search/song", "complexsearch.kugou.com", &extra, None)?;
+    let list = v
+        .pointer("/data/lists")
+        .and_then(|x| x.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let mut out = Vec::with_capacity(list.len());
+    for t in &list {
+        let hash = t
+            .get("FileHash")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .trim();
+        let name = t
+            .get("SongName")
+            .or_else(|| t.get("OriSongName"))
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if hash.is_empty() || name.is_empty() {
+            continue;
+        }
+        let get_lower = |k: &str| -> String {
+            t.get(k)
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_lowercase()
+        };
+        let cover = cover_sized(
+            t.get("Image")
+                .or_else(|| t.pointer("/trans_param/union_cover"))
+                .and_then(|x| x.as_str())
+                .unwrap_or(""),
+            240,
+        );
+        out.push(KgSong {
+            id: hash.to_string(),
+            name,
+            singer: t
+                .get("SingerName")
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .to_string(),
+            album: t
+                .get("AlbumName")
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .to_string(),
+            duration_ms: json_num(t.get("Duration")) * 1000,
+            cover,
+            vip: json_num(t.get("PayType")) == 3,
+            album_audio_id: json_num(t.get("MixSongID").or_else(|| t.get("Audioid"))),
+            album_id: json_num(t.get("AlbumID")),
+            hq_hash: get_lower("HQFileHash"),
+            sq_hash: get_lower("SQFileHash"),
+            super_hash: {
+                let s = get_lower("SuperFileHash");
+                if !s.is_empty() { s } else { get_lower("ResFileHash") }
+            },
+        });
+    }
+    Ok(out)
 }
 
 /// 存档行（最近播放/收藏/歌单）只落库了 128 hash：按"标题+歌手"反查补齐
@@ -173,10 +364,10 @@ fn quality_hashes_by_search_uncached(
 /// 递归扫描响应里 “quality ∈ {super, high} 且带非空 hash” 的对象
 fn hires_hash_by_privilege(hash: &str) -> Option<String> {
     let body = serde_json::json!({
-        "appid": APPID.parse::<i64>().unwrap_or(1005),
+        "appid": active_appid().parse::<i64>().unwrap_or(1005),
         "area_code": 1,
         "behavior": "play",
-        "clientver": CLIENTVER.parse::<i64>().unwrap_or(20489),
+        "clientver": active_clientver().parse::<i64>().unwrap_or(20489),
         "need_hash_offset": 1,
         "relate": 1,
         "support_verify": 1,

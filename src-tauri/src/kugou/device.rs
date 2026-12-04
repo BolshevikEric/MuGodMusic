@@ -6,31 +6,63 @@ use super::*;
 //
 // 注意：服务端把 dfid 与 mid 绑定校验（不匹配报 "err appid(srcappid) or
 // clientver or mid or dfid"），二者必须成对持久化、成对注入。
+// 标准版（1005）与概念版（3116）各自独立维护一套设备与账号槽位，切换模式互不串用。
 
-static REGISTERED_MID: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
-static REGISTERED_DFID: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
-static REGISTERED_ACCOUNT: std::sync::Mutex<(String, String)> =
-    std::sync::Mutex::new((String::new(), String::new()));
+#[derive(Default, Clone)]
+struct ModeDeviceSlot {
+    registered_mid: Option<String>,
+    registered_dfid: Option<String>,
+    gen_mid: Option<String>,
+    token: String,
+    userid: String,
+}
 
-/// 注入已持久化的 mid + dfid 对（命令层从 settings 读出后调用）。
+static DEVICE_SLOTS: std::sync::Mutex<[ModeDeviceSlot; 2]> =
+    std::sync::Mutex::new([
+        ModeDeviceSlot {
+            registered_mid: None,
+            registered_dfid: None,
+            gen_mid: None,
+            token: String::new(),
+            userid: String::new(),
+        },
+        ModeDeviceSlot {
+            registered_mid: None,
+            registered_dfid: None,
+            gen_mid: None,
+            token: String::new(),
+            userid: String::new(),
+        },
+    ]);
+
+/// 注入当前模式下已持久化的 mid + dfid 对（命令层从 settings 读出后调用）。
 /// 只注入其中一个都是错的——服务端校验二者绑定。
 pub fn set_device(mid: &str, dfid: &str) {
-    if !mid.is_empty() {
-        *REGISTERED_MID.lock().unwrap() = Some(mid.to_string());
-    }
-    if !dfid.is_empty() {
-        *REGISTERED_DFID.lock().unwrap() = Some(dfid.to_string());
+    let idx = current_mode().index();
+    let mut slots = DEVICE_SLOTS.lock().unwrap();
+    let slot = &mut slots[idx];
+    slot.registered_mid = if mid.is_empty() {
+        None
+    } else {
+        Some(mid.to_string())
+    };
+    slot.registered_dfid = if dfid.is_empty() {
+        None
+    } else {
+        Some(dfid.to_string())
+    };
+    if mid.is_empty() {
+        slot.gen_mid = None;
     }
 }
 
-/// 命令层注入登录账号（register_dev 的 p 参数带 uid/token 提升信任度）
+/// 命令层注入当前模式下的登录账号（register_dev 的 p 参数带 uid/token 提升信任度）
 pub fn set_account(token: &str, userid: &str) {
-    *REGISTERED_ACCOUNT.lock().unwrap() = (token.to_string(), userid.to_string());
+    let idx = current_mode().index();
+    let mut slots = DEVICE_SLOTS.lock().unwrap();
+    slots[idx].token = token.to_string();
+    slots[idx].userid = userid.to_string();
 }
-
-/// 生成的 mid 缓存：可重置——服务端按 mid 记忆设备，空 dfid 重试
-/// 必须换全新 mid，OnceLock 永不重置会导致同一 mid 无限重试
-static GEN_MID: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
 /// 生成一个新 mid（32 位十六进制含连字符，转十进制大整数）
 pub(super) fn generate_mid() -> String {
@@ -54,22 +86,26 @@ pub(super) fn generate_mid() -> String {
 
 /// 当前 mid：优先用注入值；未注入时生成一次并缓存（与 dfid_of 同生命周期）
 pub(super) fn mid_of() -> String {
-    if let Some(m) = REGISTERED_MID.lock().unwrap().as_ref() {
+    let idx = current_mode().index();
+    let mut slots = DEVICE_SLOTS.lock().unwrap();
+    let slot = &mut slots[idx];
+    if let Some(m) = slot.registered_mid.as_ref() {
         return m.clone();
     }
-    let mut gen = GEN_MID.lock().unwrap();
-    if let Some(m) = gen.as_ref() {
+    if let Some(m) = slot.gen_mid.as_ref() {
         return m.clone();
     }
     let m = generate_mid();
-    *gen = Some(m.clone());
+    slot.gen_mid = Some(m.clone());
     m
 }
 
 /// 丢弃注入值与生成的 mid 缓存，下次 mid_of 生成全新值
 fn reset_mid() {
-    *REGISTERED_MID.lock().unwrap() = None;
-    *GEN_MID.lock().unwrap() = None;
+    let idx = current_mode().index();
+    let mut slots = DEVICE_SLOTS.lock().unwrap();
+    slots[idx].registered_mid = None;
+    slots[idx].gen_mid = None;
 }
 
 /// 当前生效的 mid（命令层持久化用；与 dfid 配对）
@@ -79,13 +115,18 @@ pub fn current_mid() -> String {
 
 /// 当前生效的 dfid（命令层持久化用；未注册时为空串）
 pub fn current_dfid() -> String {
-    REGISTERED_DFID.lock().unwrap().clone().unwrap_or_default()
+    let idx = current_mode().index();
+    DEVICE_SLOTS.lock().unwrap()[idx]
+        .registered_dfid
+        .clone()
+        .unwrap_or_default()
 }
 
 /// 当前 dfid；未注册时立即走 register_dev 注册
 pub(super) fn dfid_of() -> String {
-    if let Some(d) = REGISTERED_DFID.lock().unwrap().as_ref() {
-        return d.clone();
+    let idx = current_mode().index();
+    if let Some(d) = DEVICE_SLOTS.lock().unwrap()[idx].registered_dfid.clone() {
+        return d;
     }
     match register_dev() {
         Ok(d) => d,
@@ -99,8 +140,13 @@ pub(super) fn dfid_of() -> String {
 /// 强制重新注册（风控 20028 后调用）：必须先清空旧 mid 与 dfid，
 /// 否则 register_dev_once 仍拿被风控的旧 mid 请求并直接回落返回旧 dfid
 pub(super) fn re_register() -> Option<String> {
-    reset_mid();
-    *REGISTERED_DFID.lock().unwrap() = None;
+    {
+        let idx = current_mode().index();
+        let mut slots = DEVICE_SLOTS.lock().unwrap();
+        slots[idx].registered_mid = None;
+        slots[idx].gen_mid = None;
+        slots[idx].registered_dfid = None;
+    }
     register_dev().ok()
 }
 
@@ -128,8 +174,17 @@ pub fn register_dev() -> Result<String, String> {
 /// 单次注册尝试；Ok(None) = 服务端认识该 mid 但未下发 dfid 且无缓存可复用
 fn register_dev_once() -> Result<Option<String>, String> {
     const RSA_N_HEX: &str = "c8006ed03842d2628209bd314984ca5ed6cfe06e30c95f9d4704d9c49791d7a935ba950ecb0bc8ebf5f5994f0bac927a7eb151b3c1de343303fa539c83136eccfd7d7e511e2dbce18eaa9f784c9b50d443e75865979e0a5e216e46c684066a8d6b998580bbaa22d73f5790286bb14742e83244e44db6d707ffe162c5c7002d45";
+    const RSA_LITE_N_HEX: &str = "c40a2d0da76511f3bb1cc2bbd3afbd8bea83b4d6b05b6c13eb8920c53f1af7679b32ba0d0edb843240ef1b836efed3ee240734c14c1399fd6594d16af22f52525d14d72e0155c6dcc8638d4f7bb94f3a0b1f4c29f991972f2a160a25eb0a9e724336be7f69bbd319ffab1c6dd8470b021dc434f3faba89f4a2a01b33bdbdd08b";
     const RSA_E: u32 = 65537;
-    let (token, userid) = REGISTERED_ACCOUNT.lock().unwrap().clone();
+    let idx = current_mode().index();
+    let (token, userid) = {
+        let slots = DEVICE_SLOTS.lock().unwrap();
+        (slots[idx].token.clone(), slots[idx].userid.clone())
+    };
+    let n_hex = match current_mode() {
+        KgMode::Standard => RSA_N_HEX,
+        KgMode::Lite => RSA_LITE_N_HEX,
+    };
     let mut rng = rand::thread_rng();
     // 同 generate_mid：必须生成真 hex 字符（a-f），不能是 :;<=>?
     const HEX: &[u8] = b"0123456789abcdef";
@@ -168,15 +223,15 @@ fn register_dev_once() -> Result<Option<String>, String> {
     // p = RSA(0x00||0x02||PS||0x00||{"aes":session,"uid":userid,"token":token})
     let portrait = serde_json::json!({ "aes": session, "uid": userid, "token": token });
     let pplain = serde_json::to_string(&portrait).map_err(|e| e.to_string())?;
-    let p = rsa_pkcs1_encrypt(pplain.as_bytes(), RSA_N_HEX, RSA_E)?;
+    let p = rsa_pkcs1_encrypt(pplain.as_bytes(), n_hex, RSA_E)?;
 
     let clienttime = now_secs().to_string();
     let mut pairs: Vec<(String, String)> = vec![
         ("dfid".into(), "-".into()),
         ("mid".into(), mid_of()),
         ("uuid".into(), "-".into()),
-        ("appid".into(), APPID.into()),
-        ("clientver".into(), CLIENTVER.into()),
+        ("appid".into(), active_appid().into()),
+        ("clientver".into(), active_clientver().into()),
         ("clienttime".into(), clienttime.clone()),
         ("part".into(), "1".into()),
         ("platid".into(), "1".into()),
@@ -203,12 +258,12 @@ fn register_dev_once() -> Result<Option<String>, String> {
     let v = aes_128_cbc_decrypt(&buf, aes_key, aes_iv)?;
     if let Some(d) = v.pointer("/data/dfid").and_then(|x| x.as_str()) {
         let dfid = d.to_string();
-        *REGISTERED_DFID.lock().unwrap() = Some(dfid.clone());
+        DEVICE_SLOTS.lock().unwrap()[idx].registered_dfid = Some(dfid.clone());
         return Ok(Some(dfid));
     }
     // 同一 mid 重复注册时服务端返回空 data：复用进程内缓存的 dfid
-    if let Some(d) = REGISTERED_DFID.lock().unwrap().as_ref() {
-        return Ok(Some(d.clone()));
+    if let Some(d) = DEVICE_SLOTS.lock().unwrap()[idx].registered_dfid.clone() {
+        return Ok(Some(d));
     }
     Ok(None)
 }
