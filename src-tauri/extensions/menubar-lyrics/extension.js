@@ -1,5 +1,5 @@
-// RustMusic 菜单栏歌词：GNOME 顶栏显示当前歌词行。
-// 数据来源：RustMusic 应用以原子写（rename）更新 $XDG_RUNTIME_DIR/rustmusic-menubar.json，
+// MuGodMusic 菜单栏歌词：GNOME 顶栏显示当前歌词行。
+// 数据来源：MuGodMusic 应用以原子写（rename）更新 $XDG_RUNTIME_DIR/mugodmusic-menubar.json，
 // 本扩展每 400ms 轮询；内容 {"line": "...", "ts": <unix_ms>}，
 // ts 距今超过 15s（应用退出/崩溃）即隐藏，避免顶栏残留过期歌词。
 import GLib from "gi://GLib";
@@ -13,7 +13,7 @@ import * as PanelMenu from "resource:///org/gnome/shell/ui/panelMenu.js";
 import * as Main from "resource:///org/gnome/shell/ui/main.js";
 import { Extension } from "resource:///org/gnome/shell/extensions/extension.js";
 
-const FILE_PATH = GLib.get_user_runtime_dir() + "/rustmusic-menubar.json";
+const FILE_PATH = GLib.get_user_runtime_dir() + "/mugodmusic-menubar.json";
 const POLL_MS = 400;
 const STALE_MS = 15000;
 // 按钮固定宽度：顶栏元素位置恒定，歌词长短不推移任何元素。
@@ -22,11 +22,11 @@ const STALE_MS = 15000;
 const BUTTON_STYLE = "width: 280px;";
 const LABEL_STYLE = "font-weight: 600; margin: 0 6px; max-width: 268px;";
 
-const RustMusicLyricsIndicator = GObject.registerClass(
-  class RustMusicLyricsIndicator extends PanelMenu.Button {
+const MuGodMusicLyricsIndicator = GObject.registerClass(
+  class MuGodMusicLyricsIndicator extends PanelMenu.Button {
     _init() {
       // dontCreateMenu=true：纯文本指示器，点击不弹菜单
-      super._init(0.0, "RustMusic 歌词", true);
+      super._init(0.0, "MuGodMusic 歌词", true);
       this._timer = null;
       this.set_style(BUTTON_STYLE);
       this._label = new St.Label({
@@ -134,15 +134,15 @@ const RustMusicLyricsIndicator = GObject.registerClass(
   }
 );
 
-export default class RustMusicLyricsExtension extends Extension {
+export default class MuGodMusicLyricsExtension extends Extension {
   enable() {
-    this._indicator = new RustMusicLyricsIndicator();
+    this._indicator = new MuGodMusicLyricsIndicator();
     // 目标：所有软件/托盘图标（应用菜单、托盘 SNI、系统指示器）整体的最左侧。
     // 图标可能分布在左箱（应用菜单/托盘图标）与右箱（系统指示器）——
     // 依次扫两箱，取第一个图标容器的下标；左箱命中即插左箱（整体最左），
     // 左箱没有才落右箱。activities 是面板自身按钮、dateMenu 是时钟，
     // 都不算软件图标，跳过（歌词保持在其右侧）
-    const skip = new Set(["activities", "dateMenu", "rustmusic-lyrics"]);
+    const skip = new Set(["activities", "dateMenu", "mugodmusic-lyrics"]);
     let target = null; // { boxName, idx }
     for (const boxName of ["left", "right"]) {
       const box =
@@ -161,8 +161,8 @@ export default class RustMusicLyricsExtension extends Extension {
     }
     const boxName = target?.boxName ?? "right";
     const idx = target?.idx ?? 0;
-    print(`[rustmusic-lyrics] 菜单栏歌词插入位置: ${boxName}[${idx}]`);
-    Main.panel.addToStatusArea("rustmusic-lyrics", this._indicator, idx, boxName);
+    print(`[mugodmusic-lyrics] 菜单栏歌词插入位置: ${boxName}[${idx}]`);
+    Main.panel.addToStatusArea("mugodmusic-lyrics", this._indicator, idx, boxName);
   }
 
   disable() {

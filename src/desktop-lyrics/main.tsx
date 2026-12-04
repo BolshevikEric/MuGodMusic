@@ -52,10 +52,10 @@ const IS_LINUX = PLATFORM === "linux";
 const TRANSPARENT =
   !IS_LINUX || new URLSearchParams(location.search).get("transparent") === "1";
 
-const ALWAYS_TOP_KEY = "rustmusic.dlyrics.alwaysTop";
+const ALWAYS_TOP_KEY = "mugodmusic.dlyrics.alwaysTop";
 const DEBUG_HOVER = (() => {
   try {
-    return localStorage.getItem("rustmusic.dlyrics.debugHover") === "1";
+    return localStorage.getItem("mugodmusic.dlyrics.debugHover") === "1";
   } catch {
     return false;
   }

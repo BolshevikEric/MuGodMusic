@@ -10,7 +10,7 @@ use serde::Serialize;
 use std::time::Duration;
 
 const TIMEOUT: Duration = Duration::from_secs(15);
-const CLIENT: &str = "RustMusic";
+const CLIENT: &str = "MuGodMusic";
 const API_VER: &str = "1.16.1";
 
 // ---------- 凭据管理器 ----------
@@ -19,7 +19,7 @@ fn keyring_entry(server: &str, username: &str) -> Result<keyring::Entry, String>
     // 键统一用归一化后的服务器名（补 scheme、去尾斜杠），
     // 避免"存的是 http://…、取的是原始输入"导致键对不上
     let server = norm_base(server);
-    keyring::Entry::new("RustMusic Navidrome", &format!("{server}|{username}")).map_err(|e| {
+    keyring::Entry::new("MuGodMusic Navidrome", &format!("{server}|{username}")).map_err(|e| {
         crate::i18n::pick(
             format!("凭据管理器不可用: {e}"),
             format!("Credential manager unavailable: {e}"),
@@ -558,7 +558,7 @@ mod tests {
     #[ignore]
     fn debug_real_lyrics() {
         let db = std::path::PathBuf::from(std::env::var("APPDATA").unwrap())
-            .join("com.rustmusic.app")
+            .join("com.mugodmusic.app")
             .join("library.db");
         let conn =
             rusqlite::Connection::open_with_flags(&db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)

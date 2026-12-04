@@ -1,8 +1,8 @@
 [package]
-name = "rustmusic"
+name = "mugodmusic"
 version = "0.8.0"
-description = "RustMusic - 精美的高性能音乐播放器"
-authors = ["RustMusic"]
+description = "MuGodMusic - 跨平台高性能高解析度桌面音乐播放器"
+authors = ["BolshevikEric"]
 license = "Apache-2.0"
 edition = "2021"
 

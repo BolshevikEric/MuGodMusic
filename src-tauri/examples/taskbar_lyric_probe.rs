@@ -47,9 +47,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{w, Interface, PCWSTR};
 use windows_numerics::Vector2;
 
-const CLASS_NAME: PCWSTR = w!("RustMusic_TaskbarLyricProbe");
+const CLASS_NAME: PCWSTR = w!("MuGodMusic_TaskbarLyricProbe");
 const TIMER_ANCHOR: usize = 1;
-const SAMPLE: &str = "♪ RustMusic 任务栏歌词预览 · Hello Taskbar 123 · 更行更远还生歌";
+const SAMPLE: &str = "♪ MuGodMusic 任务栏歌词预览 · Hello Taskbar 123 · 更行更远还生歌";
 
 /// 诊断时间戳基准（进程启动）
 static T0: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
@@ -109,7 +109,7 @@ fn dump() {
                 prev = Some(child);
             }
         }
-        println!("\n== 歌词窗口（RustMusic_TaskbarLyric*） ==");
+        println!("\n== 歌词窗口（MuGodMusic_TaskbarLyric*） ==");
         for tray in enum_taskbars() {
             let mut prev: Option<HWND> = None;
             loop {
@@ -118,7 +118,7 @@ fn dump() {
                     Err(_) => break,
                 };
                 let cn = class_name(child);
-                if cn.starts_with("RustMusic_TaskbarLyric") {
+                if cn.starts_with("MuGodMusic_TaskbarLyric") {
                     let mut r = RECT::default();
                     let _ = GetWindowRect(child, &mut r);
                     let vis = IsWindowVisible(child).as_bool();
@@ -224,7 +224,7 @@ fn show_sample(secondary: bool) {
         let hwnd = CreateWindowExW(
             WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE,
             CLASS_NAME,
-            w!("RustMusic 任务栏歌词探针"),
+            w!("MuGodMusic 任务栏歌词探针"),
             WS_POPUP,
             0,
             0,

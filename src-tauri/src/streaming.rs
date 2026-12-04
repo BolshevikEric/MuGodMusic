@@ -321,7 +321,7 @@ mod tests {
         use std::io::Write as _;
         let src_path = std::env::var("STREAMING_TEST_FILE").expect("set STREAMING_TEST_FILE");
         let data = std::fs::read(&src_path).expect("read source");
-        let dir = std::env::temp_dir().join("rustmusic_streaming_test");
+        let dir = std::env::temp_dir().join("mugodmusic_streaming_test");
         std::fs::create_dir_all(&dir).unwrap();
         let part = dir.join("smoke.part");
         let dest = dir.join("smoke.bin");

@@ -628,7 +628,7 @@ mod tests {
     fn test_full_app_path_with_real_account() {
         // 直接复现应用路径：读本机库里的登录凭证 → 注册/注入 dfid →
         // 搜索 → 挑 VIP 曲目 → 按当前音质取链接
-        let db_path = std::env::var("APPDATA").unwrap() + r"\com.rustmusic.app\library.db";
+        let db_path = std::env::var("APPDATA").unwrap() + r"\com.mugodmusic.app\library.db";
         let conn = rusqlite::Connection::open_with_flags(
             &db_path,
             rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
@@ -793,7 +793,7 @@ fn test_quality_hashes_by_search_audit() {
 #[test]
 #[ignore]
 fn test_kugou_download_quality_audit() {
-    let db_path = std::env::var("APPDATA").unwrap() + r"\com.rustmusic.app\library.db";
+    let db_path = std::env::var("APPDATA").unwrap() + r"\com.mugodmusic.app\library.db";
     let conn =
         rusqlite::Connection::open_with_flags(&db_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
             .expect("打开应用数据库失败");

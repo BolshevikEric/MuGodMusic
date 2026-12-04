@@ -210,7 +210,7 @@ pub async fn add_tracks_to_playlist(
 // ---------- m3u 导入 / 导出 ----------
 
 /// 导出歌单为 .m3u8（UTF-8）。本地曲目写绝对路径；在线条目写
-/// `# rustmusic:kind:rid` 注释行（配合 EXTINF 元数据，重导入可还原）
+/// `# mugodmusic:kind:rid` 注释行（配合 EXTINF 元数据，重导入可还原；导入时亦兼容 `# rustmusic:`）
 #[tauri::command]
 pub async fn export_playlist_m3u(
     state: State<'_, AppState>,
@@ -267,7 +267,7 @@ pub async fn export_playlist_m3u(
             out.push('\n');
         } else {
             // 在线条目无法用路径表达：注释行承载还原信息
-            out.push_str(&format!("# rustmusic:{kind}:{online_id}\n"));
+            out.push_str(&format!("# mugodmusic:{kind}:{online_id}\n"));
         }
         n += 1;
     }
@@ -281,7 +281,7 @@ pub async fn export_playlist_m3u(
 }
 
 /// 从 .m3u/.m3u8 导入歌单。本地路径行：命中资料库按既有曲目引用；
-/// 磁盘上存在但未入库的音频文件先入库再引用；在线注释行（# rustmusic:kind:rid）
+/// 磁盘上存在但未入库的音频文件先入库再引用；在线注释行（# mugodmusic:kind:rid 或 # rustmusic:kind:rid）
 /// 在库里有对应元数据时还原。返回 (歌单 id, 实际导入条数)
 #[tauri::command]
 pub async fn import_playlist_m3u(
@@ -312,7 +312,10 @@ pub async fn import_playlist_m3u(
         let line = line.trim();
         if line.is_empty() || line.starts_with('#') {
             // 在线条目还原注释
-            if let Some(rest) = line.strip_prefix("# rustmusic:") {
+            if let Some(rest) = line
+                .strip_prefix("# mugodmusic:")
+                .or_else(|| line.strip_prefix("# rustmusic:"))
+            {
                 if let Some((kind, rid)) = rest.split_once(':') {
                     if ["netease", "qq", "kugou", "bilibili", "navidrome"].contains(&kind) {
                         online_refs.push((kind.to_string(), rid.to_string()));

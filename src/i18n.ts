@@ -3,7 +3,7 @@ import { useSyncExternalStore } from "react";
 export type LanguagePref = "auto" | "zh" | "en";
 export type ResolvedLang = "zh" | "en";
 
-export const LANG_STORAGE_KEY = "rustmusic.lang";
+export const LANG_STORAGE_KEY = "mugodmusic.lang";
 
 const listeners = new Set<() => void>();
 

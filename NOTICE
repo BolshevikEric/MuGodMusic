@@ -1,0 +1,24 @@
+MuGodMusic
+Copyright 2026 BolshevikEric
+
+This product is an independently maintained derivative project based on
+RustMusic (https://github.com/LingyunStudio/RustMusic):
+  Copyright 2026 LingyunStudio (RustMusic)
+  Licensed under the Apache License, Version 2.0.
+
+Major derivative changes in MuGodMusic include:
+- Independent application identity (`com.mugodmusic.app`), credentials namespace,
+  update repository (`BolshevikEric/MuGodMusic`), and Ed25519 signing keys.
+- KuGou Standard / Lite (Concept Edition) dual-mode switching with isolated
+  device registration and credentials, Concept Edition daily VIP check-in with
+  an auto-check-in toggle, and KuGou track/playlist search & collection ID lookup.
+- Adjusted QQ Music primary search channel (`SearchCgiService`), playlist search
+  enhancements, custom desktop lyrics configuration panel, and UI layout updates.
+
+Third-party attributions preserved from upstream:
+- `src-tauri/src/qrc.rs` (QQ Music QRC encrypted lyrics decoder):
+  Copyright (c) J0R6IT0, originally from
+  https://github.com/J0R6IT0/navidrome-lyrics-plugin (MIT License),
+  modified and integrated under Apache License 2.0.
+- `src-tauri/src/kugou/` protocol references open-source research from
+  MakcRe/KuGouMusicApi (MIT License).

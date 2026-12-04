@@ -25,7 +25,7 @@ fn cache() -> &'static RwLock<HashMap<String, Option<String>>> {
 }
 
 /// keyring 服务名（Entry::new(SERVICE, user)，user 复用 settings 表历史键名）
-const SERVICE: &str = "RustMusic";
+const SERVICE: &str = "MuGodMusic";
 
 /// 走 keyring 的 token 键
 const KEYS: [&str; 7] = [

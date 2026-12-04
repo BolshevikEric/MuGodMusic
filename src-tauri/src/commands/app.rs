@@ -729,18 +729,18 @@ pub async fn app_open_dlyrics_settings(app: AppHandle) -> Result<(), String> {
 // ---------- 菜单栏歌词（Linux / GNOME 顶栏） ----------
 //
 // 应用把当前歌词行写入会话运行时目录的 JSON 文件，GNOME Shell 扩展
-//（rustmusic-lyrics@lingyunstudio，随应用内置）轮询显示。与悬浮歌词
+//（mugodmusic-lyrics@bolshevikeric，随应用内置）轮询显示。与悬浮歌词
 // 窗口相互独立，可以单独开启。
 
 /// 菜单栏数据文件：$XDG_RUNTIME_DIR（tmpfs，登录周期自动清理）优先
 #[cfg(target_os = "linux")]
 fn menubar_file() -> Result<std::path::PathBuf, String> {
     if let Some(rt) = std::env::var_os("XDG_RUNTIME_DIR") {
-        return Ok(std::path::PathBuf::from(rt).join("rustmusic-menubar.json"));
+        return Ok(std::path::PathBuf::from(rt).join("mugodmusic-menubar.json"));
     }
     let home = std::env::var_os("HOME")
         .ok_or_else(|| crate::i18n::pick("无法定位运行时目录", "Failed to locate runtime directory"))?;
-    Ok(std::path::PathBuf::from(home).join(".cache/rustmusic-menubar.json"))
+    Ok(std::path::PathBuf::from(home).join(".cache/mugodmusic-menubar.json"))
 }
 
 /// 原子写入当前歌词行（rename 替换，扩展侧读不到半截 JSON）。
@@ -798,7 +798,7 @@ pub async fn dlyrics_menubar_line(line: String, color: Option<String>) -> Result
 #[tauri::command]
 pub async fn menubar_extension_install() -> Result<String, String> {
     super::blocking(|| {
-        const UUID: &str = "rustmusic-lyrics@lingyunstudio";
+        const UUID: &str = "mugodmusic-lyrics@bolshevikeric";
         let home = std::env::var_os("HOME")
             .ok_or_else(|| crate::i18n::pick("无法定位主目录", "Failed to locate home directory"))?;
         let dir = std::path::PathBuf::from(home)

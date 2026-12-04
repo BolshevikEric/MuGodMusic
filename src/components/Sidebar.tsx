@@ -103,7 +103,7 @@ export default function Sidebar() {
           <Logo size={34} />
           <div className="min-w-0 flex-1">
             <div className="text-[14px] font-bold tracking-wide leading-tight text-[var(--ink)]">
-              RustMusic
+              MuGodMusic
             </div>
             <div className="text-[9px] font-semibold text-[var(--ink-3)] tracking-[0.22em] mt-0.5 flex items-center gap-1.5">
               <span className="skeuo-led-on !w-[5px] !h-[5px]" />
@@ -119,7 +119,7 @@ export default function Sidebar() {
           </div>
           <div className="min-w-0">
             <div className="text-[15px] font-bold tracking-wide leading-tight text-[var(--ink)]">
-              RustMusic
+              MuGodMusic
             </div>
             <div className="text-[10px] text-[var(--ink-3)] tracking-[0.22em] mt-0.5 font-medium">
               LIQUID HI-FI
@@ -131,7 +131,7 @@ export default function Sidebar() {
           <Logo size={44} />
           <div className="min-w-0">
             <div className="text-[15px] font-bold tracking-wide leading-tight text-[var(--ink)]">
-              RustMusic
+              MuGodMusic
             </div>
             <div className="text-[10px] text-[var(--ink-3)] tracking-[0.22em] mt-0.5">
               HI-FI PLAYER

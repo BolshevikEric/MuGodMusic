@@ -712,7 +712,7 @@ pub struct WxQr {
 /// 生成微信登录二维码：uuid + JPEG data URL
 pub fn wx_qr_create() -> Result<WxQr, String> {
     let url = format!(
-        "https://open.weixin.qq.com/connect/qrconnect?appid={WX_APPID}&scope=snsapi_login&redirect_uri={}&state=rustmusic",
+        "https://open.weixin.qq.com/connect/qrconnect?appid={WX_APPID}&scope=snsapi_login&redirect_uri={}&state=mugodmusic",
         form_encode("https://y.qq.com/wkframe/client/login_success.html")
     );
     let html = http_agent()

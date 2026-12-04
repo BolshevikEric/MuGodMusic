@@ -1174,7 +1174,7 @@ export default function SettingsView() {
         </section>
 
         <div className="text-[11.5px] text-[var(--ink-3)] px-1 pb-2">
-          RustMusic {appVersion ? `v${appVersion}` : ""} · Rust + Tauri 2 + React ·{" "}
+          MuGodMusic {appVersion ? `v${appVersion}` : ""} · Rust + Tauri 2 + React ·{" "}
           {tr("跨平台高解析度音频播放器", "Cross-platform Hi-Res Audio Player")}
         </div>
       </div>

@@ -14,10 +14,10 @@ import type {
 } from "../types";
 import type { Store } from "./contract";
 
-const PREF_RESTORE_VIEW_KEY = "rustmusic.pref.restoreView";
-const PREF_RESTORE_PLAYBACK_KEY = "rustmusic.pref.restorePlayback";
-const SESSION_VIEW_KEY = "rustmusic.session.view";
-const SESSION_PLAYBACK_KEY = "rustmusic.session.playback";
+const PREF_RESTORE_VIEW_KEY = "mugodmusic.pref.restoreView";
+const PREF_RESTORE_PLAYBACK_KEY = "mugodmusic.pref.restorePlayback";
+const SESSION_VIEW_KEY = "mugodmusic.session.view";
+const SESSION_PLAYBACK_KEY = "mugodmusic.session.playback";
 
 const VALID_VIEWS = new Set<ViewName>([
   "liked",

@@ -400,7 +400,7 @@ export default function App() {
         <div className="animate-pulse">
           <Logo size={64} />
         </div>
-        <div className="text-[13px] text-[var(--ink-2)]">{tr("RustMusic 正在启动…", "Starting RustMusic…")}</div>
+        <div className="text-[13px] text-[var(--ink-2)]">{tr("MuGodMusic 正在启动…", "Starting MuGodMusic…")}</div>
       </div>
     );
   }

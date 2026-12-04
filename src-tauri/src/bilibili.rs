@@ -590,7 +590,7 @@ fn qr_debug_log(msg: &str) {
         if let Ok(mut f) = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
-            .open(std::env::temp_dir().join("rustmusic_bili_qr.log"))
+            .open(std::env::temp_dir().join("mugodmusic_bili_qr.log"))
         {
             let _ = writeln!(f, "{ts} {msg}");
         }
@@ -1502,7 +1502,7 @@ mod login_tests {
         let cookies = (|| -> Option<BiliCookies> {
             let db = std::env::var("APPDATA").ok()?;
             let conn = rusqlite::Connection::open_with_flags(
-                std::path::Path::new(&db).join("com.rustmusic.app/library.db"),
+                std::path::Path::new(&db).join("com.mugodmusic.app/library.db"),
                 rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
             )
             .ok()?;
@@ -1545,7 +1545,7 @@ mod login_tests {
     #[ignore]
     fn e2e_symdec_eos_terminates() {
         let dir = std::env::var("APPDATA").unwrap();
-        let dir = std::path::Path::new(&dir).join("com.rustmusic.app/downloads");
+        let dir = std::path::Path::new(&dir).join("com.mugodmusic.app/downloads");
         let mut found = None;
         for e in std::fs::read_dir(&dir).expect("downloads 目录").flatten() {
             let p = e.path();
@@ -1579,7 +1579,7 @@ mod login_tests {
         let cookies = (|| -> Option<BiliCookies> {
             let db = std::env::var("APPDATA").ok()?;
             let conn = rusqlite::Connection::open_with_flags(
-                std::path::Path::new(&db).join("com.rustmusic.app/library.db"),
+                std::path::Path::new(&db).join("com.mugodmusic.app/library.db"),
                 rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
             )
             .ok()?;
@@ -1663,7 +1663,7 @@ mod tests {
         assert_eq!(&buf[4..8], b"ftyp", "应为 MP4 容器");
 
         // 4. 缓存为 m4s 并用引擎同款解码源验证
-        let tmp = std::env::temp_dir().join("rustmusic_bili_test.m4s");
+        let tmp = std::env::temp_dir().join("mugodmusic_bili_test.m4s");
         std::fs::write(&tmp, &buf).unwrap();
         let path = tmp.to_string_lossy().into_owned();
         let mut src =

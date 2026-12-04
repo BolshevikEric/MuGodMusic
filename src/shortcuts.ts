@@ -36,7 +36,7 @@ export const SHORTCUT_LIST: ShortcutMeta[] = [
 
 export type ShortcutMap = Record<ShortcutAction, string>;
 
-const STORAGE_KEY = "rustmusic.shortcuts.v1";
+const STORAGE_KEY = "mugodmusic.shortcuts.v1";
 
 export function defaultShortcuts(): ShortcutMap {
   const map = {} as ShortcutMap;

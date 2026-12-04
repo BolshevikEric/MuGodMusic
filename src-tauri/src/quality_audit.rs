@@ -6,7 +6,7 @@
 
 
 fn app_conn() -> rusqlite::Connection {
-    let db_path = std::env::var("APPDATA").unwrap() + r"\com.rustmusic.app\library.db";
+    let db_path = std::env::var("APPDATA").unwrap() + r"\com.mugodmusic.app\library.db";
     rusqlite::Connection::open_with_flags(&db_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
         .expect("打开应用数据库失败")
 }

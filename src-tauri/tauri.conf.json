@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "RustMusic",
+  "productName": "MuGodMusic",
   "version": "0.8.0",
-  "identifier": "com.rustmusic.app",
+  "identifier": "com.mugodmusic.app",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
@@ -15,7 +15,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "RustMusic",
+        "title": "MuGodMusic",
         "width": 1280,
         "height": 880,
         "minWidth": 1000,

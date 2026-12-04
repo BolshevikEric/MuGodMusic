@@ -33,11 +33,11 @@ export function accentLabel(a: AccentColor): string {
 }
 
 const CUSTOM_KEY_PREFIX = "custom:";
-const CUSTOM_HEX_KEY = "rustmusic.accent.custom";
+const CUSTOM_HEX_KEY = "mugodmusic.accent.custom";
 
 // ---------- 桌面歌词配色 ----------
 
-const DLYRICS_COLOR_KEY = "rustmusic.dlyrics.colors";
+const DLYRICS_COLOR_KEY = "mugodmusic.dlyrics.colors";
 
 export interface DesktopLyricsColors {
   sung: string; // 已唱（卡拉OK 染色）
@@ -119,8 +119,8 @@ function hslToHex(h: number, s: number, l: number): string {
   return `#${f(0)}${f(8)}${f(4)}`;
 }
 
-const THEME_KEY = "rustmusic.theme";
-const ACCENT_KEY = "rustmusic.accent";
+const THEME_KEY = "mugodmusic.theme";
+const ACCENT_KEY = "mugodmusic.accent";
 
 // ---------- 界面风格（标准 / 拟物 / 液态玻璃） ----------
 // 与明暗主题（data-theme）正交：风格决定材质与布局语言，明暗决定配色。
@@ -138,7 +138,7 @@ export function uiThemeLabel(u: { label: string; labelEn: string }): string {
   return tr(u.label, u.labelEn);
 }
 
-const UI_KEY = "rustmusic.uiTheme";
+const UI_KEY = "mugodmusic.uiTheme";
 
 export function applyUiTheme(ui: UiTheme) {
   document.documentElement.dataset.ui = ui;

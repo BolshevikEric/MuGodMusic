@@ -665,7 +665,7 @@ export function skinDesc(s: Skin): string {
   return tr(s.desc, s.descEn);
 }
 
-const SKIN_KEY = "rustmusic.skin";
+const SKIN_KEY = "mugodmusic.skin";
 export const DEFAULT_SKIN = "default";
 
 const URI_CACHE = new Map<string, string>();
@@ -747,12 +747,12 @@ export function saveSkin(key: string) {
 // ---------- 自定义图片皮肤 ----------
 
 export const CUSTOM_SKIN = "custom";
-const CUSTOM_IMG_KEY = "rustmusic_custom_skin_img";
-const CUSTOM_FILL_KEY = "rustmusic_custom_skin_fill";
-const CUSTOM_SCRIM_KEY = "rustmusic_custom_skin_scrim";
-const CUSTOM_TEXT_KEY = "rustmusic_custom_skin_text";
-const CUSTOM_ALPHA_KEY = "rustmusic_custom_skin_alpha";
-const CUSTOM_LIST_KEY = "rustmusic_custom_skins";
+const CUSTOM_IMG_KEY = "mugodmusic_custom_skin_img";
+const CUSTOM_FILL_KEY = "mugodmusic_custom_skin_fill";
+const CUSTOM_SCRIM_KEY = "mugodmusic_custom_skin_scrim";
+const CUSTOM_TEXT_KEY = "mugodmusic_custom_skin_text";
+const CUSTOM_ALPHA_KEY = "mugodmusic_custom_skin_alpha";
+const CUSTOM_LIST_KEY = "mugodmusic_custom_skins";
 
 export type CustomFill = "cover" | "contain" | "stretch" | "tile";
 

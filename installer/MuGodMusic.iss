@@ -1,18 +1,18 @@
-﻿; RustMusic Windows 安装包脚本（Inno Setup 6）
+; MuGodMusic Windows 安装包脚本（Inno Setup 6）
 ; 一键打包: powershell -ExecutionPolicy Bypass -File installer\build.ps1
 ;          （等价于: npm run tauri build → 本脚本编译）
-; 输出: installer\output\RustMusic_<版本>_x64-setup.exe
+; 输出: installer\output\MuGodMusic_<版本>_x64-setup.exe
 
-#define MyAppName "RustMusic"
-#define MyAppExeName "rustmusic.exe"
+#define MyAppName "MuGodMusic"
+#define MyAppExeName "mugodmusic.exe"
 ; 版本号取自编译产物的文件版本。Windows 文件版本固定四段（X.Y.Z.0），
 ; 而应用版本 / release tag 是三段（X.Y.Z）——去掉末尾 ".0" 保持一致，
-; 安装包命名为 RustMusic_0.2.0_x64-setup.exe
-#define RawVersion GetFileVersion("..\src-tauri\target\release\rustmusic.exe")
+; 安装包命名为 MuGodMusic_0.8.0_x64-setup.exe
+#define RawVersion GetFileVersion("..\src-tauri\target\release\mugodmusic.exe")
 #define MyAppVersion Copy(RawVersion, 1, Len(RawVersion) - 2)
 
 [Setup]
-AppId={{B7DA4657-0D10-4718-A6D5-A02863D39352}
+AppId={{29E5C167-8739-4FB9-AF71-07E947574592}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppVerName={#MyAppName} {#MyAppVersion}
@@ -20,7 +20,7 @@ AppPublisher={#MyAppName}
 DefaultDirName={autopf}\{#MyAppName}
 DisableProgramGroupPage=yes
 OutputDir=output
-OutputBaseFilename=RustMusic_{#MyAppVersion}_x64-setup
+OutputBaseFilename=MuGodMusic_{#MyAppVersion}_x64-setup
 SetupIconFile=..\src-tauri\icons\icon.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 Compression=lzma2/max
@@ -42,7 +42,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 ; 覆盖前先结束正在运行的实例
-Source: "..\src-tauri\target\release\rustmusic.exe"; DestDir: "{app}"; Flags: ignoreversion; BeforeInstall: KillRunningApp
+Source: "..\src-tauri\target\release\mugodmusic.exe"; DestDir: "{app}"; Flags: ignoreversion; BeforeInstall: KillRunningApp
 
 [Icons]
 Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
@@ -85,7 +85,7 @@ begin
   if (CurPageID = wpReady) and (not IsWebView2Installed) then
   begin
     if MsgBox(
-        '系统未检测到 Microsoft Edge WebView2 运行时，缺少它 RustMusic 将无法启动。' + #13#10 + #13#10 +
+        '系统未检测到 Microsoft Edge WebView2 运行时，缺少它 MuGodMusic 将无法启动。' + #13#10 + #13#10 +
         '是否现在打开官方下载页面？下载安装完成后，再重新运行本安装程序即可。',
         mbConfirmation, MB_YESNO) = IDYES then
       OpenWebView2Download;

@@ -78,8 +78,8 @@ fn run(app: AppHandle, rx: Receiver<SmtcMsg>, tx: Sender<SmtcMsg>) {
     };
 
     let config = PlatformConfig {
-        dbus_name: "rustmusic",
-        display_name: "RustMusic",
+        dbus_name: "mugodmusic",
+        display_name: "MuGodMusic",
         hwnd,
     };
 

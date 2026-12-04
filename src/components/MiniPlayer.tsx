@@ -451,7 +451,7 @@ export default function MiniPlayer() {
         >
           <div
             className="text-[12.5px] font-semibold text-[var(--ink)] truncate leading-tight select-text"
-            title={current?.title ?? "RustMusic"}
+            title={current?.title ?? "MuGodMusic"}
           >
             {current?.title ?? tr("暂无播放曲目", "No Track Playing")}
           </div>

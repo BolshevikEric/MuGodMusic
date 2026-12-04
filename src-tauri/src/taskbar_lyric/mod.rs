@@ -75,8 +75,8 @@ static CTL_HWND: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize
 const WM_APP_RENDER: u32 = 0x8000;
 const TIMER_ANCHOR: usize = 1;
 
-const LYRIC_CLASS: PCWSTR = w!("RustMusic_TaskbarLyric");
-const CTL_CLASS: PCWSTR = w!("RustMusic_TaskbarLyricCtl");
+const LYRIC_CLASS: PCWSTR = w!("MuGodMusic_TaskbarLyric");
+const CTL_CLASS: PCWSTR = w!("MuGodMusic_TaskbarLyricCtl");
 
 /// 已嵌入的歌词窗口（tray hwnd → lyric hwnd），渲染线程私有
 static LYRIC_WINDOWS: Mutex<Vec<(isize, isize)>> = Mutex::new(Vec::new());
@@ -216,7 +216,7 @@ fn run() {
         let ctl = match CreateWindowExW(
             WINDOW_EX_STYLE(0),
             CTL_CLASS,
-            w!("RustMusic 任务栏歌词控制"),
+            w!("MuGodMusic 任务栏歌词控制"),
             WINDOW_STYLE(0),
             0,
             0,
@@ -411,7 +411,7 @@ unsafe fn ensure_lyric_window(tray: HWND) -> Option<HWND> {
     let hwnd = CreateWindowExW(
         WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE,
         LYRIC_CLASS,
-        w!("RustMusic 任务栏歌词"),
+        w!("MuGodMusic 任务栏歌词"),
         WS_POPUP,
         0,
         0,

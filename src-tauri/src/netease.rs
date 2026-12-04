@@ -1657,7 +1657,7 @@ mod playlist_tests {
 #[test]
 #[ignore]
 fn test_song_url_lossless_audit() {
-    let db_path = std::env::var("APPDATA").unwrap() + r"\com.rustmusic.app\library.db";
+    let db_path = std::env::var("APPDATA").unwrap() + r"\com.mugodmusic.app\library.db";
     let conn =
         rusqlite::Connection::open_with_flags(&db_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
             .expect("打开应用数据库失败");
@@ -1683,7 +1683,7 @@ fn test_song_url_lossless_audit() {
 #[test]
 #[ignore]
 fn test_yrc_word_alignment() {
-    let db_path = std::env::var("APPDATA").unwrap() + r"\com.rustmusic.app\library.db";
+    let db_path = std::env::var("APPDATA").unwrap() + r"\com.mugodmusic.app\library.db";
     let conn =
         rusqlite::Connection::open_with_flags(&db_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
             .expect("打开应用数据库失败");

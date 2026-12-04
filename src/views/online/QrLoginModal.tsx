@@ -320,8 +320,8 @@ export function QrLoginModal({
                 "Credentials are stored locally only to fetch streams for your account tier; QQ and WeChat music assets and paid entitlements are separate.",
               )
             : tr(
-                "登录凭证仅保存在本机设置中，用于按你的账号权益获取播放链接；RustMusic 不提供任何绕过会员/版权限制的能力。",
-                "Credentials are stored locally only to fetch streams for your account tier; RustMusic does not bypass VIP or copyright restrictions.",
+                "登录凭证仅保存在本机设置中，用于按你的账号权益获取播放链接；MuGodMusic 不提供任何绕过会员/版权限制的能力。",
+                "Credentials are stored locally only to fetch streams for your account tier; MuGodMusic does not bypass VIP or copyright restrictions.",
               )}
         </div>
       </div>

@@ -1,13 +1,13 @@
 //! 菜单栏歌词（Linux / GNOME 顶栏）。
 //! 当前歌词行文本经 dlyrics_menubar_line 写入会话运行时文件
-//!（$XDG_RUNTIME_DIR/rustmusic-menubar.json），GNOME Shell 扩展
-//!（rustmusic-lyrics@lingyunstudio，应用内可一键安装）每 400ms 轮询显示。
+//!（$XDG_RUNTIME_DIR/mugodmusic-menubar.json），GNOME Shell 扩展
+//!（mugodmusic-lyrics@bolshevikeric，应用内可一键安装）每 400ms 轮询显示。
 //! 与悬浮歌词窗口相互独立：悬浮窗未开时也可单独工作。
 import { api } from "../api";
 import type { Store } from "./contract";
 
-const LS_KEY = "rustmusic.dlyricsMenubar";
-const LS_KEY_COLOR = "rustmusic.dlyricsMenubarColor";
+const LS_KEY = "mugodmusic.dlyricsMenubar";
+const LS_KEY_COLOR = "mugodmusic.dlyricsMenubarColor";
 
 let enabled = false;
 let color = ""; // 空 = 顶栏主题默认色

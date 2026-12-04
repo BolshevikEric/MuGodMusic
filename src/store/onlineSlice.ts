@@ -169,7 +169,7 @@ let likedRefreshInFlight = false;
 let likedRefreshDirty = false;
 
 /** 收藏 UP 主的 localStorage 键 */
-const BILI_FOLLOWS_KEY = "rustmusic.biliFollows";
+const BILI_FOLLOWS_KEY = "mugodmusic.biliFollows";
 
 function loadBiliFollows(): BiliFollow[] {
   try {

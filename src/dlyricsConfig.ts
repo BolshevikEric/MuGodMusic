@@ -28,7 +28,7 @@ export interface DesktopLyricsConfig {
   };
 }
 
-const STORAGE_KEY = "rustmusic.dlyrics.config";
+const STORAGE_KEY = "mugodmusic.dlyrics.config";
 
 export const DEFAULT_DLYRICS_CONFIG: DesktopLyricsConfig = {
   mode: "compact",

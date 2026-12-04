@@ -377,7 +377,7 @@ pub async fn set_cache_dir(
                 format!("Cannot create target directory: {e}"),
             )
         })?;
-        let probe = new_root_task.join(".rustmusic_write_probe");
+        let probe = new_root_task.join(".mugodmusic_write_probe");
         std::fs::write(&probe, b"ok").map_err(|e| {
             crate::i18n::pick(
                 format!("目标目录不可写，请检查权限: {e}"),

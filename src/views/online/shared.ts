@@ -20,7 +20,7 @@ export const qqCover = (albumMid: string) =>
     : "";
 
 /** 在线搜索历史（localStorage，跨会话保留，最多 12 条） */
-export const SEARCH_HISTORY_KEY = "rustmusic_search_history";
+export const SEARCH_HISTORY_KEY = "mugodmusic_search_history";
 export const loadSearchHistory = (): string[] => {
   try {
     const raw = localStorage.getItem(SEARCH_HISTORY_KEY);

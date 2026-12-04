@@ -64,10 +64,10 @@ jobs:
           fi
           if [ -n "$NOTES_FILE" ]; then
             gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
-              --draft --title "RustMusic $GITHUB_REF_NAME" --notes-file "$NOTES_FILE"
+              --draft --title "MuGodMusic $GITHUB_REF_NAME" --notes-file "$NOTES_FILE"
           else
             gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
-              --draft --title "RustMusic $GITHUB_REF_NAME" --generate-notes
+              --draft --title "MuGodMusic $GITHUB_REF_NAME" --generate-notes
           fi
 
   build:
@@ -154,6 +154,6 @@ jobs:
       - name: 保留构建产物
         uses: actions/upload-artifact@v4
         with:
-          name: rustmusic-${{ matrix.label }}
+          name: mugodmusic-${{ matrix.label }}
           path: dist-release/*
           if-no-files-found: error

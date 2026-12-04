@@ -50,7 +50,7 @@ import { pushDesktopLyrics, resetDesktopLyricsFrame } from "./util";
 type SetFn = (partial: Partial<Store> | ((s: Store) => Partial<Store>)) => void;
 type GetFn = () => Store;
 
-const DLYRICS_OPEN_KEY = "rustmusic.dlyrics.open";
+const DLYRICS_OPEN_KEY = "mugodmusic.dlyrics.open";
 
 type Fields = Pick<
   Store,
@@ -284,18 +284,18 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => 
   lyricsShowTrans:
     ((): boolean => {
       try {
-        return localStorage.getItem("rustmusic.lyricsShowTrans") !== "0";
+        return localStorage.getItem("mugodmusic.lyricsShowTrans") !== "0";
       } catch {
         return true;
       }
     })(),
   lyricsFontScale: (() => {
-    const v = Number(localStorage.getItem("rustmusic.lyricsFontScale"));
+    const v = Number(localStorage.getItem("mugodmusic.lyricsFontScale"));
     return Number.isFinite(v) && v >= 0.85 && v <= 1.4 ? v : 1;
   })(),
   lyricOffsetMs: (() => {
     try {
-      const v = Number(localStorage.getItem("rustmusic.lyricOffsetMs"));
+      const v = Number(localStorage.getItem("mugodmusic.lyricOffsetMs"));
       return Number.isFinite(v) ? Math.max(-1000, Math.min(1000, Math.round(v))) : 0;
     } catch {
       return 0;
@@ -316,7 +316,7 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => 
       // 任务栏歌词开关恢复（Windows，localStorage）
       if (initTaskbarLyrics()) set({ taskbarLyricsOn: true });
       // 迷你模式开关恢复（localStorage）
-      if (localStorage.getItem("rustmusic.miniPlayer") === "1") {
+      if (localStorage.getItem("mugodmusic.miniPlayer") === "1") {
         get().setMiniPlayer(true);
       }
 
@@ -1062,7 +1062,7 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => 
       ...(on ? { nowPlayingOpen: false, queueOpen: false } : {}),
     });
     try {
-      localStorage.setItem("rustmusic.miniPlayer", on ? "1" : "0");
+      localStorage.setItem("mugodmusic.miniPlayer", on ? "1" : "0");
     } catch {}
 
     // 优先调用 Rust 原生后端命令（已负责保存/恢复主窗尺寸位置与置顶），
@@ -1085,7 +1085,7 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => 
               const pos = await win.outerPosition().catch(() => null);
               if (size && pos) {
                 sessionStorage.setItem(
-                  "rustmusic.prevWindowState",
+                  "mugodmusic.prevWindowState",
                   JSON.stringify({
                     width: size.width,
                     height: size.height,
@@ -1111,7 +1111,7 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => 
               await win.setAlwaysOnTop(false).catch(() => {});
 
               let restored = false;
-              const savedRaw = sessionStorage.getItem("rustmusic.prevWindowState");
+              const savedRaw = sessionStorage.getItem("mugodmusic.prevWindowState");
               if (savedRaw) {
                 try {
                   const s = JSON.parse(savedRaw);
@@ -1260,7 +1260,7 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => 
   setLyricsShowTrans(v) {
     set({ lyricsShowTrans: v });
     try {
-      localStorage.setItem("rustmusic.lyricsShowTrans", v ? "1" : "0");
+      localStorage.setItem("mugodmusic.lyricsShowTrans", v ? "1" : "0");
     } catch {}
   },
 
@@ -1268,7 +1268,7 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => 
     const scale = Math.min(1.4, Math.max(0.85, v));
     set({ lyricsFontScale: scale });
     try {
-      localStorage.setItem("rustmusic.lyricsFontScale", String(scale));
+      localStorage.setItem("mugodmusic.lyricsFontScale", String(scale));
     } catch {}
   },
 
@@ -1276,7 +1276,7 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => 
     const clamped = Math.max(-1000, Math.min(1000, Math.round(ms)));
     set({ lyricOffsetMs: clamped });
     try {
-      localStorage.setItem("rustmusic.lyricOffsetMs", String(clamped));
+      localStorage.setItem("mugodmusic.lyricOffsetMs", String(clamped));
     } catch {}
     pushDesktopLyrics(get());
   },

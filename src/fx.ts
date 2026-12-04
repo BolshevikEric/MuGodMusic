@@ -15,7 +15,7 @@ export interface SpectrumFrame {
   beat: boolean;
 }
 
-const PREF_KEY = "rustmusic.fxAudio";
+const PREF_KEY = "mugodmusic.fxAudio";
 
 /** 音频律动偏好（默认开；仅影响带律动层的皮肤，当前为黑胶） */
 export const loadFxPref = () => localStorage.getItem(PREF_KEY) !== "0";

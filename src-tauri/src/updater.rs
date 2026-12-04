@@ -20,16 +20,16 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 
 /// GitHub 仓库（owner/name），自动更新默认从这里拉取最新 Release。
-/// 可用环境变量 RUSTMUSIC_UPDATE_REPO（"owner/name"）覆盖，用于测试/内部渠道发布
-const GITHUB_REPO: &str = "LingyunStudio/RustMusic";
+/// 可用环境变量 MUGODMUSIC_UPDATE_REPO（"owner/name"）覆盖，用于测试/内部渠道发布
+const GITHUB_REPO: &str = "BolshevikEric/MuGodMusic";
 
 fn update_repo() -> String {
-    match std::env::var("RUSTMUSIC_UPDATE_REPO") {
+    match std::env::var("MUGODMUSIC_UPDATE_REPO") {
         Ok(repo) if repo.contains('/') && !repo.trim().is_empty() => repo.trim().to_string(),
         _ => GITHUB_REPO.to_string(),
     }
 }
-const UA: &str = "RustMusic-Updater";
+const UA: &str = "MuGodMusic-Updater";
 /// 下载整体超时兜底：安装包一般 10~20 MB，弱网也足够；卡死连接最终会在此报错
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(20 * 60);
 
@@ -360,7 +360,7 @@ fn download_dir() -> PathBuf {
 ///（installer/signing.key，不入库），发布流水线对安装包签名并随附件上传
 ///（<安装包名>.sig）。公钥内置使更新校验不依赖 GitHub 的可信度：
 /// 发布账号被盗也只能推送会被验签拒绝的文件
-const UPDATE_PUBKEY: &str = "cd75f7f605c81473c5096f4da54436782bb9531f678984637ab7d99c79fd0033";
+const UPDATE_PUBKEY: &str = "37a2eb63f665f10f8848906ec1410624c0e4bc346d7d26a5495570ed54811f8a";
 
 /// 校验下载文件的 ed25519 签名（sig 为 64 字节签名 hex）
 fn verify_signature(file: &std::path::Path, sig_hex: &str, pubkey_hex: &str) -> Result<(), String> {
@@ -415,7 +415,7 @@ pub fn download(
     let _busy_guard = BusyGuard;
 
     DOWNLOAD_CANCEL.store(false, Ordering::Relaxed);
-    // 附件名固定为 RustMusic_*-setup.exe，仅允许常规文件名字符，避免拼进脚本出问题
+    // 附件名固定为 MuGodMusic_*-setup.exe，仅允许常规文件名字符，避免拼进脚本出问题
     let safe_name: String = name
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '(' | ')'))
@@ -591,7 +591,7 @@ fn build_update_script(setup: &str, dir: &str, exe: &str) -> String {
     let stem = Path::new(setup)
         .file_stem()
         .and_then(|s| s.to_str())
-        .unwrap_or("rustmusic-setup");
+        .unwrap_or("mugodmusic-setup");
     let stem_q = ps_quote(stem);
 
     format!(
@@ -642,7 +642,7 @@ pub fn install_and_restart(app: &AppHandle, setup: &Path) -> Result<(), String> 
     );
 
     let script_path =
-        std::env::temp_dir().join(format!("rustmusic-update-{}.ps1", std::process::id()));
+        std::env::temp_dir().join(format!("mugodmusic-update-{}.ps1", std::process::id()));
     std::fs::write(&script_path, format!("\u{feff}{script}")).map_err(|e| {
         crate::i18n::pick(
             format!("写入更新脚本失败：{e}"),
@@ -790,14 +790,14 @@ mod tests {
     }
 
     /// 走真实 GitHub API 的集成验证：需要网络，手动 `cargo test -- --ignored` 运行。
-    /// 设置 RUSTMUSIC_UPDATE_REPO 后也会对测试仓库生效（发布测试版时验证整条链路用）
+    /// 设置 MUGODMUSIC_UPDATE_REPO 后也会对测试仓库生效（发布测试版时验证整条链路用）
     #[test]
     fn signature_roundtrip_and_tamper() {
         use ed25519_dalek::{Signer, SigningKey};
-        let dir = std::env::temp_dir().join(format!("rustmusic-sigtest-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("mugodmusic-sigtest-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("asset.bin");
-        let payload = b"rustmusic update payload";
+        let payload = b"mugodmusic update payload";
         std::fs::write(&file, payload).unwrap();
         let sk = SigningKey::from_bytes(&[0x42u8; 32]);
         let sig = hex::encode(sk.sign(payload).to_bytes());
@@ -856,13 +856,13 @@ mod tests {
     /// 仓库覆盖：非法值（无 owner/name 结构）回退默认仓库
     #[test]
     fn update_repo_override() {
-        std::env::remove_var("RUSTMUSIC_UPDATE_REPO");
+        std::env::remove_var("MUGODMUSIC_UPDATE_REPO");
         assert_eq!(update_repo(), GITHUB_REPO);
-        std::env::set_var("RUSTMUSIC_UPDATE_REPO", " someone/Fork-Music ");
+        std::env::set_var("MUGODMUSIC_UPDATE_REPO", " someone/Fork-Music ");
         assert_eq!(update_repo(), "someone/Fork-Music");
-        std::env::set_var("RUSTMUSIC_UPDATE_REPO", "invalid-no-slash");
+        std::env::set_var("MUGODMUSIC_UPDATE_REPO", "invalid-no-slash");
         assert_eq!(update_repo(), GITHUB_REPO);
-        std::env::remove_var("RUSTMUSIC_UPDATE_REPO");
+        std::env::remove_var("MUGODMUSIC_UPDATE_REPO");
     }
 
     /// AppImage 附件挑选：跳过非 AppImage，优先命中当前架构（amd64/x86_64、arm64/aarch64 别名互认）
@@ -871,11 +871,11 @@ mod tests {
     fn appimage_pick_prefers_current_arch() {
         use serde_json::json;
         let assets = vec![
-            json!({"name": "RustMusic_0.1.2_arm64.AppImage", "size": 1,
+            json!({"name": "MuGodMusic_0.1.2_arm64.AppImage", "size": 1,
                    "browser_download_url": "https://example.com/arm64.AppImage"}),
-            json!({"name": "RustMusic_0.1.2_amd64.AppImage", "size": 2,
+            json!({"name": "MuGodMusic_0.1.2_amd64.AppImage", "size": 2,
                    "browser_download_url": "https://example.com/amd64.AppImage"}),
-            json!({"name": "RustMusic_0.1.2_amd64.deb", "size": 3,
+            json!({"name": "MuGodMusic_0.1.2_amd64.deb", "size": 3,
                    "browser_download_url": "https://example.com/amd64.deb"}),
         ];
         // 期望值随构建架构变化：arm64 runner 上应命中 arm64 附件
@@ -902,9 +902,9 @@ mod tests {
     fn setup_pick_prefers_setup_exe() {
         use serde_json::json;
         let assets = vec![
-            json!({"name": "RustMusic_0.1.2_x64_en-US.msi", "size": 3,
+            json!({"name": "MuGodMusic_0.1.2_x64_en-US.msi", "size": 3,
                    "browser_download_url": "https://example.com/a.msi"}),
-            json!({"name": "RustMusic_0.1.2_x64-setup.exe", "size": 2,
+            json!({"name": "MuGodMusic_0.1.2_x64-setup.exe", "size": 2,
                    "browser_download_url": "https://example.com/setup.exe"}),
         ];
         let (name, _, size, _) = pick_setup_asset(&assets).expect("应选中 setup.exe");
@@ -916,19 +916,19 @@ mod tests {
     #[cfg(windows)]
     fn script_quotes_paths_with_spaces_and_chinese() {
         let s = build_update_script(
-            r"C:\Users\张三\AppData\Local\Temp\RustMusic_0.1.2.0_x64-setup.exe",
-            r"C:\Program Files\RustMusic",
-            r"C:\Program Files\RustMusic\rustmusic.exe",
+            r"C:\Users\张三\AppData\Local\Temp\MuGodMusic_0.1.2.0_x64-setup.exe",
+            r"C:\Program Files\MuGodMusic",
+            r"C:\Program Files\MuGodMusic\mugodmusic.exe",
         );
         // 落盘供 PowerShell 解析器做语法校验（UTF-8 BOM，与真实写入一致）
-        let dump = std::env::temp_dir().join("rustmusic-update-script-test.ps1");
+        let dump = std::env::temp_dir().join("mugodmusic-update-script-test.ps1");
         std::fs::write(&dump, format!("\u{feff}{s}")).unwrap();
-        assert!(s.contains(r"'C:\Users\张三\AppData\Local\Temp\RustMusic_0.1.2.0_x64-setup.exe'"));
+        assert!(s.contains(r"'C:\Users\张三\AppData\Local\Temp\MuGodMusic_0.1.2.0_x64-setup.exe'"));
         assert!(s.contains(r#"('/DIR="' + $dir + '"')"#));
-        assert!(s.contains("'C:\\Program Files\\RustMusic'"));
-        assert!(s.contains("Get-Process -Name 'RustMusic_0.1.2.0_x64-setup'"));
+        assert!(s.contains("'C:\\Program Files\\MuGodMusic'"));
+        assert!(s.contains("Get-Process -Name 'MuGodMusic_0.1.2.0_x64-setup'"));
         // 单引号转义：路径里的 ' 必须 doubled，避免破坏 PS 字符串
-        let q = build_update_script("C:\\it's\\setup.exe", "C:\\app", "C:\\app\\rustmusic.exe");
+        let q = build_update_script("C:\\it's\\setup.exe", "C:\\app", "C:\\app\\mugodmusic.exe");
         assert!(q.contains("'C:\\it''s\\setup.exe'"));
     }
 }

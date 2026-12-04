@@ -6,9 +6,9 @@ import { api } from "../api";
 import type { Store } from "./contract";
 import { lineText } from "./menubar";
 
-const LS_KEY = "rustmusic.dlyricsTaskbar";
-const LS_KEY_COLOR = "rustmusic.dlyricsTaskbarColor";
-const LS_KEY_DISPLAY = "rustmusic.dlyricsTaskbarDisplay";
+const LS_KEY = "mugodmusic.dlyricsTaskbar";
+const LS_KEY_COLOR = "mugodmusic.dlyricsTaskbarColor";
+const LS_KEY_DISPLAY = "mugodmusic.dlyricsTaskbarDisplay";
 
 let enabled = false;
 let color = ""; // 空 = 默认色（Rust 侧随任务栏深浅取黑/白）
