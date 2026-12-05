@@ -617,10 +617,13 @@ fn sanitize_cache_token(raw: &str, fallback: &str) -> String {
     let clean: String = raw
         .chars()
         .map(|c| {
-            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_') {
-                c
-            } else {
+            if c.is_control()
+                || c.is_whitespace()
+                || matches!(c, ':' | '/' | '\\' | '*' | '?' | '"' | '<' | '>' | '|' | '.')
+            {
                 '_'
+            } else {
+                c
             }
         })
         .take(96)
@@ -652,6 +655,8 @@ mod tests {
         let clean = sanitize_cache_token(dirty, "d");
         assert!(!clean.is_empty());
         assert!(!clean.chars().any(|c| matches!(c, ':' | '/' | '\\' | '*' | '?' | '"' | '<' | '>' | '|')));
+        assert_eq!(sanitize_cache_token("标准", "d"), "标准");
+        assert_eq!(sanitize_cache_token("极高", "d"), "极高");
         assert_eq!(sanitize_cache_token(":::", "fallback"), "fallback");
     }
 }

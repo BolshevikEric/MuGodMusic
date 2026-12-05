@@ -274,10 +274,12 @@ pub async fn online_play_classified(
                     }),
                     Err(e) => {
                         let (reason, retryable) = classify_play_error("netease", &e, logged_in, vip_hint);
-                        let msg = if reason == PlayFailureReason::NotLoggedIn && !e.contains("未登录") {
+                        // 仅当登录过期时透传含"未登录/重新登录"的阻断词；单曲受限保持可继续跳过后续免费曲，
+                        // 避免免费歌单中混入 VIP 单曲时误触发全队列停播
+                        let msg = if reason == PlayFailureReason::NotLoggedIn {
                             crate::i18n::pick(
-                                "网易云未登录，该歌曲需登录或会员权限",
-                                "Not signed in to NetEase Cloud; login or VIP required",
+                                "该歌曲需网易云登录或 VIP 权益（已无可用替代源）",
+                                "NetEase Cloud sign-in or VIP required (no fallback available)",
                             )
                             .to_string()
                         } else {
@@ -1366,6 +1368,14 @@ mod tests {
         assert_eq!(
             classify_play_error("netease", "该歌曲暂无版权音频（可能需要 VIP 或已下架）", false, true).0,
             PlayFailureReason::NotLoggedIn
+        );
+        assert_eq!(
+            classify_play_error("netease", "该歌曲仅提供试听片段（需要网易云登录或 VIP 权益）", false, false).0,
+            PlayFailureReason::NotLoggedIn
+        );
+        assert_eq!(
+            classify_play_error("netease", "该歌曲仅提供试听片段（需要网易云登录或 VIP 权益）", true, false).0,
+            PlayFailureReason::NeedVip
         );
         assert_eq!(
             classify_play_error("qq", "该歌曲在 QQ 音乐无版权或已下架", true, false).0,

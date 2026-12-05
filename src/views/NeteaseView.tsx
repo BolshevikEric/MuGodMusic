@@ -829,7 +829,7 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
         album: t.al?.name ?? "",
         cover: t.al?.picUrl ?? "",
         durationMs: t.dt,
-        vip: t.fee === 1,
+        vip: t.fee === 1 || t.fee === 4,
         mediaMid: "",
       }));
     }
@@ -868,7 +868,7 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
         album: t.al?.name ?? "",
         cover: t.al?.picUrl ?? "",
         durationMs: t.dt,
-        vip: t.fee === 1,
+        vip: t.fee === 1 || t.fee === 4,
         mediaMid: "",
       }));
     }

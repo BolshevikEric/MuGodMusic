@@ -511,9 +511,15 @@ pub fn resolve_playlist_id(input: &str) -> Result<Option<i64>, String> {
     Ok(None)
 }
 
+/// 判定网易云 `/weapi/song/enhance/player/url/v1` 单条响应是否仅为试听片段（30s/45s）。
+fn is_trial_stream_entry(entry: &serde_json::Value) -> bool {
+    entry.get("freeTrialInfo").is_some_and(|v| !v.is_null())
+}
+
 /// 按音质请求播放直链（weapi v1），按 level 取流并逐级回退。
 /// 未登录也可播免费曲目（匿名 weapi 取 standard，官方 Web 同款行为，
-/// 与酷狗/QQ 的“匿名播免费”保持一致）；高音质档位需登录权益
+/// 与酷狗/QQ 的“匿名播免费”保持一致）；高音质档位需登录权益；
+/// 对未登录/无 VIP 下发的 `freeTrialInfo` 试听片段流予以拒绝，确保触发换源或提示。
 pub fn song_url(
     id: i64,
     music_u: Option<&str>,
@@ -639,6 +645,14 @@ pub fn song_url(
             .map(|s| s.to_string())
             .filter(|s| !s.is_empty());
         if let Some(u) = url {
+            if is_trial_stream_entry(&first) {
+                last_hint = crate::i18n::pick(
+                    "该歌曲仅提供试听片段（需要网易云登录或 VIP 权益）",
+                    "Only a preview clip is available (NetEase Cloud login or VIP required)",
+                )
+                .into();
+                continue;
+            }
             let ext = u
                 .split('?')
                 .next()
@@ -1575,6 +1589,44 @@ mod tests {
             );
         }
         assert!(!r.songs.is_empty(), "search returned no songs");
+    }
+
+    #[test]
+    fn trial_stream_detection_distinguishes_preview_vs_full() {
+        let trial = serde_json::json!({
+            "id": 65766,
+            "code": 200,
+            "url": "https://m701.music.126.net/example_30s.mp3",
+            "time": 30040,
+            "freeTrialInfo": { "start": 0, "end": 30, "fragmentType": -1 }
+        });
+        assert!(is_trial_stream_entry(&trial));
+
+        let full_null = serde_json::json!({
+            "id": 1330348068,
+            "code": 200,
+            "url": "https://m701.music.126.net/example_full.mp3",
+            "time": 325868,
+            "freeTrialInfo": null
+        });
+        assert!(!is_trial_stream_entry(&full_null));
+
+        let full_absent = serde_json::json!({
+            "id": 2636494144i64,
+            "code": 200,
+            "url": "https://m701.music.126.net/example_full2.mp3",
+            "time": 285024
+        });
+        assert!(!is_trial_stream_entry(&full_absent));
+    }
+
+    #[test]
+    #[ignore]
+    fn live_trial_stream_rejected_and_free_allowed() {
+        let vip_trial = song_url(65766, None, "high");
+        assert!(vip_trial.is_err(), "VIP trial stream should be rejected for fallback, got {vip_trial:?}");
+        let free_full = song_url(1330348068, None, "high");
+        assert!(matches!(free_full, Ok(Some(_))), "free song should still resolve, got {free_full:?}");
     }
 }
 

@@ -260,13 +260,71 @@ fn github_agent() -> ureq::Agent {
     builder.build()
 }
 
-/// 查询 GitHub 最新 release；有更新返回安装包信息，已是最新返回 None
-pub fn fetch_latest(current_version: &str) -> Result<Option<UpdateInfo>, String> {
-    let url = format!("https://api.github.com/repos/{}/releases/latest", update_repo());
-    let resp = github_agent()
-        .get(&url)
+fn extract_tag_from_release_url(url: &str) -> Option<String> {
+    let marker = "/releases/tag/";
+    let idx = url.find(marker)?;
+    let rest = &url[idx + marker.len()..];
+    let tag = rest.split(['?', '#', '/']).next()?.trim();
+    if tag.is_empty() {
+        None
+    } else {
+        Some(tag.to_string())
+    }
+}
+
+/// 解析 GitHub `releases/expanded_assets/<tag>` 页面 HTML，提取附件名称、下载链接、SHA-256 摘要与发布时间
+fn parse_expanded_assets_html(repo: &str, html: &str) -> (Vec<serde_json::Value>, String) {
+    let mut assets = Vec::new();
+    let mut published_at = String::new();
+    let href_prefix = format!("/{repo}/releases/download/");
+    let re_sha = regex::Regex::new(r"sha256:([0-9a-fA-F]{64})").ok();
+    let re_time = regex::Regex::new(r#"<relative-time[^>]*datetime="([^"]+)""#).ok();
+
+    for block in html.split("<li ") {
+        let Some(pos) = block.find(&href_prefix) else {
+            continue;
+        };
+        let after = &block[pos..];
+        let Some(end_quote) = after.find('"') else {
+            continue;
+        };
+        let rel_path = &after[..end_quote];
+        let Some(name) = rel_path.rsplit('/').next().filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        let digest = re_sha
+            .as_ref()
+            .and_then(|re| re.captures(block))
+            .and_then(|c| c.get(1))
+            .map(|m| format!("sha256:{}", m.as_str().to_ascii_lowercase()));
+        if published_at.is_empty() {
+            if let Some(t) = re_time
+                .as_ref()
+                .and_then(|re| re.captures(block))
+                .and_then(|c| c.get(1))
+                .map(|m| m.as_str().to_string())
+            {
+                published_at = t;
+            }
+        }
+        assets.push(serde_json::json!({
+            "name": name,
+            "browser_download_url": format!("https://github.com{rel_path}"),
+            // expanded_assets 只展示格式化近似大小（如 6.9 MB）；置 0 让下载器采用响应头的真实 Content-Length
+            "size": 0u64,
+            "digest": digest,
+        }));
+    }
+    (assets, published_at)
+}
+
+/// 当 GitHub REST API 遭遇匿名 IP 限流（403/429）时，通过网页重定向与 expanded_assets 无额度限制抓取最新 Release
+fn fetch_latest_via_web(repo: &str) -> Result<serde_json::Value, String> {
+    let agent = github_agent();
+    let latest_url = format!("https://github.com/{repo}/releases/latest");
+    let resp = agent
+        .get(&latest_url)
         .set("User-Agent", UA)
-        .set("Accept", "application/vnd.github+json")
         .timeout(Duration::from_secs(12))
         .call()
         .map_err(|e| match e {
@@ -284,12 +342,88 @@ pub fn fetch_latest(current_version: &str) -> Result<Option<UpdateInfo>, String>
                 format!("Failed to connect to GitHub: {other}"),
             ),
         })?;
-    let release: serde_json::Value = resp.into_json().map_err(|e| {
+    let final_url = resp.get_url().to_string();
+    let tag = extract_tag_from_release_url(&final_url).ok_or_else(|| {
         crate::i18n::pick(
-            format!("解析发布信息失败：{e}"),
-            format!("Failed to parse release info: {e}"),
+            "仓库还没有发布版本",
+            "No releases published in repository yet",
         )
+        .to_string()
     })?;
+
+    let assets_url = format!("https://github.com/{repo}/releases/expanded_assets/{tag}");
+    let assets_html = agent
+        .get(&assets_url)
+        .set("User-Agent", UA)
+        .timeout(Duration::from_secs(12))
+        .call()
+        .map_err(|e| crate::i18n::pick(format!("获取发布附件失败：{e}"), format!("Failed to fetch release assets: {e}")))?
+        .into_string()
+        .map_err(|e| crate::i18n::pick(format!("读取发布附件列表失败：{e}"), format!("Failed to read release assets: {e}")))?;
+
+    let (assets, published_at) = parse_expanded_assets_html(repo, &assets_html);
+    let notes_url = format!("https://raw.githubusercontent.com/{repo}/{tag}/installer/release-notes-{tag}.md");
+    let notes = agent
+        .get(&notes_url)
+        .set("User-Agent", UA)
+        .timeout(Duration::from_secs(6))
+        .call()
+        .ok()
+        .and_then(|r| r.into_string().ok())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| {
+            crate::i18n::pick(
+                format!("发现新版本 {tag}，可直接下载并更新。"),
+                format!("New version {tag} is available for download."),
+            )
+        });
+
+    Ok(serde_json::json!({
+        "tag_name": tag,
+        "body": notes,
+        "published_at": published_at,
+        "assets": assets,
+    }))
+}
+
+/// 查询 GitHub 最新 release；有更新返回安装包信息，已是最新返回 None
+pub fn fetch_latest(current_version: &str) -> Result<Option<UpdateInfo>, String> {
+    let repo = update_repo();
+    let url = format!("https://api.github.com/repos/{repo}/releases/latest");
+    let release: serde_json::Value = match github_agent()
+        .get(&url)
+        .set("User-Agent", UA)
+        .set("Accept", "application/vnd.github+json")
+        .timeout(Duration::from_secs(12))
+        .call()
+    {
+        Ok(resp) => match resp.into_json() {
+            Ok(v) => v,
+            Err(_) => fetch_latest_via_web(&repo)?,
+        },
+        Err(ureq::Error::Status(404, _)) => {
+            return Err(crate::i18n::pick(
+                "仓库还没有发布版本",
+                "No releases published in repository yet",
+            )
+            .to_string());
+        }
+        Err(ureq::Error::Status(403 | 429, _)) => fetch_latest_via_web(&repo)?,
+        Err(ureq::Error::Status(code, _)) => {
+            fetch_latest_via_web(&repo).map_err(|_| {
+                crate::i18n::pick(
+                    format!("GitHub 返回状态 {code}"),
+                    format!("GitHub returned status {code}"),
+                )
+            })?
+        }
+        Err(other) => {
+            return Err(crate::i18n::pick(
+                format!("无法连接 GitHub：{other}"),
+                format!("Failed to connect to GitHub: {other}"),
+            ));
+        }
+    };
 
     let tag = release["tag_name"].as_str().unwrap_or_default();
     if tag.is_empty() {
@@ -312,10 +446,27 @@ pub fn fetch_latest(current_version: &str) -> Result<Option<UpdateInfo>, String>
     let asset = pick_platform_asset(&assets);
     // 没有本平台附件也照常提示新版本，前端会引导去发布页手动下载
     let can_install = asset.is_some() && can_install_in_app();
-    let (asset_name, asset_url, asset_size, asset_digest) = match asset {
+    let (asset_name, asset_url, mut asset_size, asset_digest) = match asset {
         Some((name, url, size, digest)) => (Some(name), Some(url), size, digest),
         None => (None, None, 0, None),
     };
+    if asset_size == 0 {
+        if let Some(ref dl_url) = asset_url {
+            if let Ok(head) = github_agent()
+                .head(dl_url)
+                .set("User-Agent", UA)
+                .timeout(Duration::from_secs(6))
+                .call()
+            {
+                if let Some(len) = head
+                    .header("Content-Length")
+                    .and_then(|v| v.parse::<u64>().ok())
+                {
+                    asset_size = len;
+                }
+            }
+        }
+    }
     // 签名附件：<安装包名>.sig（发布流水线自动生成）
     let asset_sig_url = asset_name.as_ref().and_then(|n| {
         let sig_name = format!("{n}.sig");
@@ -930,5 +1081,59 @@ mod tests {
         // 单引号转义：路径里的 ' 必须 doubled，避免破坏 PS 字符串
         let q = build_update_script("C:\\it's\\setup.exe", "C:\\app", "C:\\app\\mugodmusic.exe");
         assert!(q.contains("'C:\\it''s\\setup.exe'"));
+    }
+
+    #[test]
+    fn parse_web_release_tag_and_expanded_assets() {
+        assert_eq!(
+            extract_tag_from_release_url(
+                "https://github.com/BolshevikEric/MuGodMusic/releases/tag/v0.8.1"
+            )
+            .as_deref(),
+            Some("v0.8.1")
+        );
+        assert_eq!(
+            extract_tag_from_release_url("https://github.com/BolshevikEric/MuGodMusic/releases"),
+            None
+        );
+
+        let html = r#"
+        <ul>
+          <li class="Box-row">
+            <a href="/BolshevikEric/MuGodMusic/releases/download/v0.8.1/MuGodMusic_0.8.1_x64-setup.exe">
+              <span>MuGodMusic_0.8.1_x64-setup.exe</span>
+            </a>
+            <span>sha256:abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789</span>
+            <relative-time datetime="2026-12-05T10:11:56Z"></relative-time>
+          </li>
+          <li class="Box-row">
+            <a href="/BolshevikEric/MuGodMusic/releases/download/v0.8.1/MuGodMusic_0.8.1_x64-setup.exe.sig">
+              <span>MuGodMusic_0.8.1_x64-setup.exe.sig</span>
+            </a>
+          </li>
+        </ul>
+        "#;
+        let (assets, published_at) = parse_expanded_assets_html("BolshevikEric/MuGodMusic", html);
+        assert_eq!(published_at, "2026-12-05T10:11:56Z");
+        assert_eq!(assets.len(), 2);
+        assert_eq!(assets[0]["name"], "MuGodMusic_0.8.1_x64-setup.exe");
+        assert_eq!(
+            assets[0]["digest"],
+            "sha256:abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
+        );
+        assert_eq!(assets[1]["name"], "MuGodMusic_0.8.1_x64-setup.exe.sig");
+    }
+
+    #[test]
+    #[ignore]
+    fn fetch_latest_via_web_fallback_live() {
+        let release = fetch_latest_via_web("BolshevikEric/MuGodMusic").unwrap();
+        let tag = release["tag_name"].as_str().unwrap_or("");
+        assert!(tag.starts_with('v'));
+        let assets = release["assets"].as_array().unwrap();
+        assert!(!assets.is_empty());
+        assert!(assets
+            .iter()
+            .any(|a| a["name"].as_str().unwrap_or("").ends_with(".sig")));
     }
 }

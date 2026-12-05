@@ -85,7 +85,7 @@ export default function ArtistAlbumView({
               album: t.al?.name ?? "",
               cover: t.al?.picUrl ?? "",
               duration: t.dt / 1000,
-              vip: t.fee === 1,
+              vip: t.fee === 1 || t.fee === 4,
             });
           }
         } catch {

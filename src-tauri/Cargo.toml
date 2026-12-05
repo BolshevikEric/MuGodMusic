@@ -1,6 +1,6 @@
 [package]
 name = "mugodmusic"
-version = "0.8.1"
+version = "0.8.2"
 description = "MuGodMusic - 跨平台高性能高解析度桌面音乐播放器"
 authors = ["BolshevikEric"]
 license = "Apache-2.0"

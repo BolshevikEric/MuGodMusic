@@ -2844,7 +2844,7 @@ dependencies = [
 
 [[package]]
 name = "mugodmusic"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "aes",
  "base64 0.22.1",
