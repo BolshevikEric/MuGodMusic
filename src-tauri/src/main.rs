@@ -6,6 +6,7 @@ mod credentials;
 mod db;
 mod engine;
 mod eq;
+mod ext_source;
 mod fx;
 mod i18n;
 mod kugou;
@@ -510,6 +511,24 @@ fn main() {
             commands::cancel_update_download,
             commands::install_update,
             commands::set_auto_update,
+            commands::set_playback_fallback_enabled,
+            commands::set_ext_script_fallback_enabled,
+            commands::set_ext_script_auto_update,
+            commands::auth_status_snapshot,
+            commands::online_play_classified,
+            commands::fallback_match_candidates,
+            commands::ext_scripts_list,
+            commands::ext_script_import,
+            commands::ext_script_import_url,
+            commands::ext_script_set_enabled,
+            commands::ext_script_update_config,
+            commands::ext_script_reorder,
+            commands::ext_script_delete,
+            commands::ext_script_check_update,
+            commands::ext_script_apply_update,
+            commands::ext_script_check_all_updates,
+            commands::ext_script_test,
+            commands::ext_script_play,
             commands::open_url,
         ])
         .build(tauri::generate_context!())

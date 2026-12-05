@@ -25,6 +25,8 @@ pub struct NeteasePlayReq {
     pub cover: String,
     #[serde(default)]
     pub duration_ms: u64,
+    #[serde(default)]
+    pub vip: bool,
 }
 pub(crate) fn netease_cookie(_state: &State<AppState>) -> Option<String> {
     crate::credentials::get("netease_music_u")
@@ -102,7 +104,7 @@ pub(super) fn netease_level_label(level: &str) -> Option<&'static str> {
 }
 
 /// 同步任务体：取链是阻塞网络调用（经 blocking 在专用线程池执行）
-fn netease_play_task(app: &AppHandle, track: NeteasePlayReq) -> Result<(), String> {
+pub(crate) fn netease_play_task(app: &AppHandle, track: NeteasePlayReq) -> Result<(), String> {
     let state = app.state::<AppState>();
     let music_u = netease_cookie(&state);
     let quality = {

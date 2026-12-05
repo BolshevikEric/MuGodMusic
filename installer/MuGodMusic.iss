@@ -7,7 +7,7 @@
 #define MyAppExeName "mugodmusic.exe"
 ; 版本号取自编译产物的文件版本。Windows 文件版本固定四段（X.Y.Z.0），
 ; 而应用版本 / release tag 是三段（X.Y.Z）——去掉末尾 ".0" 保持一致，
-; 安装包命名为 MuGodMusic_0.8.0_x64-setup.exe
+; 安装包命名为 MuGodMusic_0.8.1_x64-setup.exe
 #define RawVersion GetFileVersion("..\src-tauri\target\release\mugodmusic.exe")
 #define MyAppVersion Copy(RawVersion, 1, Len(RawVersion) - 2)
 

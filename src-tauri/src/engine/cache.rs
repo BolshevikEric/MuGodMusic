@@ -1,4 +1,5 @@
 //! 在线音源缓存与边下边播：缓存键设计、下载编排（进度事件/流式供数/LRU 清理）。
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -18,7 +19,7 @@ impl Engine {
     /// 按 URL 哈希命名会导致同一首歌每次播放都重新下载；
     /// 因此用歌曲 ID + 实际音质做键（同一首歌同一音质只缓存一份）。
     /// 返回 (缓存键, 扩展名)。ext 用于从 URL 提前确定文件扩展名。
-    fn cache_key_for(&self, url: &str, info: &TrackInfo) -> (String, String) {
+    fn cache_key_for(&self, url: &str, info: &TrackInfo, key_override: Option<&str>) -> (String, String) {
         let ext = url
             .split(['?', '#'])
             .next()
@@ -33,8 +34,10 @@ impl Engine {
                 )
             })
             .unwrap_or_else(|| "bin".into());
-        // 实际音质（FLAC 按无损档），落到缓存键里：换音质后不命中旧缓存
-        let q = info
+        // 实际音质（FLAC 按无损档），落到缓存键里：换音质后不命中旧缓存；
+        // 对参与拼接的所有片段做文件名白名单消毒，避免第三方音源名称/音质标签含
+        // `:`、`/`、`*` 等 Windows 非法文件名字符导致创建缓存失败（os error 123）
+        let q_raw = info
             .quality
             .as_deref()
             .map(|q| {
@@ -45,6 +48,10 @@ impl Engine {
                 }
             })
             .unwrap_or_else(|| "d".into());
+        let q = sanitize_cache_token(&q_raw, "d");
+        if let Some(custom_key) = key_override.filter(|k| !k.is_empty()) {
+            return (sanitize_cache_token(custom_key, "ext"), ext);
+        }
         // 酷狗的稳定标识在 kgid 字段（其它源都在 qid/nid）——此前匹配元组
         // 只看 qid，kugou 臂永远落空，全部退化成 URL 哈希键：CDN 直链带
         // 轮换签名 → 键每次都变 → 酷狗缓存永远不命中、每次播放都重新下载
@@ -86,6 +93,17 @@ impl Engine {
     /// 播放在线音源：有缓存直接播放，否则后台下载（带进度事件）完成后自动播放。
     /// 下载完成后按缓存上限做 LRU 清理。
     pub fn play_url(self: &Arc<Self>, url: String, info: TrackInfo) -> Result<(), String> {
+        self.play_url_with_headers(url, info, None, None)
+    }
+
+    /// 带自定义请求头与自定义缓存键前缀播放在线音源（供外部音源脚本等使用）
+    pub fn play_url_with_headers(
+        self: &Arc<Self>,
+        url: String,
+        info: TrackInfo,
+        extra_headers: Option<HashMap<String, String>>,
+        cache_key_override: Option<String>,
+    ) -> Result<(), String> {
         let url = url.trim().to_string();
         if !url.starts_with("http://") && !url.starts_with("https://") {
             return Err(crate::i18n::pick(
@@ -101,7 +119,7 @@ impl Engine {
             )
             .into());
         }
-        let (key, ext) = self.cache_key_for(&url, &info);
+        let (key, ext) = self.cache_key_for(&url, &info, cache_key_override.as_deref());
         let cache = self.cache_path_for(&key, &ext);
         if cache.exists() && cache.metadata().map(|m| m.len() > 0).unwrap_or(false) {
             // 命中缓存：更新访问时间（LRU 依据），当前曲目直接播放
@@ -218,7 +236,14 @@ impl Engine {
         }
 
         std::thread::spawn(move || {
-            let result = download_to(&app, &url, &cache, is_bili, Some(&shared));
+            let result = download_to(
+                &app,
+                &url,
+                &cache,
+                is_bili,
+                extra_headers.as_ref(),
+                Some(&shared),
+            );
             engine.downloading.write().remove(&key);
             match result {
                 Err(e) => {
@@ -418,9 +443,10 @@ fn download_to(
     url: &str,
     dest: &Path,
     with_bili_headers: bool,
+    extra_headers: Option<&HashMap<String, String>>,
     stream: Option<&Arc<crate::streaming::StreamingDownload>>,
 ) -> Result<(), String> {
-    let r = download_inner(app, url, dest, with_bili_headers, stream);
+    let r = download_inner(app, url, dest, with_bili_headers, extra_headers, stream);
     if let Some(s) = stream {
         // 保证失败时读取端也能立即终止（成功路径已在 inner 内 finish）
         if r.is_err() {
@@ -435,6 +461,7 @@ fn download_inner(
     url: &str,
     dest: &Path,
     with_bili_headers: bool,
+    extra_headers: Option<&HashMap<String, String>>,
     stream: Option<&Arc<crate::streaming::StreamingDownload>>,
 ) -> Result<(), String> {
     let part = dest.with_extension("part");
@@ -447,6 +474,13 @@ fn download_inner(
             req = req
                 .set("Referer", "https://www.bilibili.com/")
                 .set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36");
+        }
+        if let Some(hdrs) = extra_headers {
+            for (k, v) in hdrs {
+                if !k.eq_ignore_ascii_case("content-length") {
+                    req = req.set(k, v);
+                }
+            }
         }
         req.call()
     })
@@ -579,6 +613,26 @@ fn download_inner(
     Ok(())
 }
 
+fn sanitize_cache_token(raw: &str, fallback: &str) -> String {
+    let clean: String = raw
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(96)
+        .collect();
+    let trimmed = clean.trim_matches('_');
+    if trimmed.is_empty() {
+        fallback.to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
 fn db_lookup_source(conn: &rusqlite::Connection, url: &str) -> Option<(i64, String)> {
     conn.query_row(
         "SELECT id, title FROM sources WHERE url = ?1",
@@ -586,4 +640,18 @@ fn db_lookup_source(conn: &rusqlite::Connection, url: &str) -> Option<(i64, Stri
         |r| Ok((r.get(0)?, r.get(1)?)),
     )
     .ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sanitize_cache_token;
+
+    #[test]
+    fn sanitize_cache_token_strips_windows_illegal_chars() {
+        let dirty = "聆澜音源(赞助版)[过期: 27-06-02 04:11:16]·320k";
+        let clean = sanitize_cache_token(dirty, "d");
+        assert!(!clean.is_empty());
+        assert!(!clean.chars().any(|c| matches!(c, ':' | '/' | '\\' | '*' | '?' | '"' | '<' | '>' | '|')));
+        assert_eq!(sanitize_cache_token(":::", "fallback"), "fallback");
+    }
 }

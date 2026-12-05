@@ -108,6 +108,23 @@ CREATE TABLE IF NOT EXISTS manual_order (
   pos INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (list, row_key)
 );
+CREATE TABLE IF NOT EXISTS ext_scripts (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  version TEXT NOT NULL,
+  author TEXT NOT NULL DEFAULT '',
+  description TEXT NOT NULL DEFAULT '',
+  manifest_json TEXT NOT NULL,
+  config_json TEXT NOT NULL DEFAULT '{}',
+  script_file TEXT NOT NULL,
+  source_url TEXT NOT NULL DEFAULT '',
+  update_md5 TEXT NOT NULL DEFAULT '',
+  enabled INTEGER NOT NULL DEFAULT 1,
+  priority INTEGER NOT NULL DEFAULT 0,
+  pending_update_json TEXT NOT NULL DEFAULT '',
+  last_checked_at INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL DEFAULT 0
+);
 "#;
 
 // playlist_tracks 的 kind/online_id 列为渐进迁移（旧库自动补列）
@@ -244,7 +261,24 @@ pub fn migrate(conn: &Connection) {
     let _ = conn.execute_batch(
         "CREATE INDEX IF NOT EXISTS idx_pt_track ON playlist_tracks(track_id, kind);
          CREATE INDEX IF NOT EXISTS idx_ot_last_played ON online_tracks(last_played);
-         CREATE INDEX IF NOT EXISTS idx_ot_downloaded ON online_tracks(downloaded);",
+         CREATE INDEX IF NOT EXISTS idx_ot_downloaded ON online_tracks(downloaded);
+         CREATE TABLE IF NOT EXISTS ext_scripts (
+           id TEXT PRIMARY KEY,
+           name TEXT NOT NULL,
+           version TEXT NOT NULL,
+           author TEXT NOT NULL DEFAULT '',
+           description TEXT NOT NULL DEFAULT '',
+           manifest_json TEXT NOT NULL,
+           config_json TEXT NOT NULL DEFAULT '{}',
+           script_file TEXT NOT NULL,
+           source_url TEXT NOT NULL DEFAULT '',
+           update_md5 TEXT NOT NULL DEFAULT '',
+           enabled INTEGER NOT NULL DEFAULT 1,
+           priority INTEGER NOT NULL DEFAULT 0,
+           pending_update_json TEXT NOT NULL DEFAULT '',
+           last_checked_at INTEGER NOT NULL DEFAULT 0,
+           updated_at INTEGER NOT NULL DEFAULT 0
+         );",
     );
 }
 
@@ -1552,6 +1586,170 @@ pub fn reorder_playlist(conn: &Connection, pid: i64, rowids: &[i64]) {
     }
 }
 
+// ---------- ext_scripts（外部音源脚本持久化） ----------
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtScriptRecord {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub author: String,
+    pub description: String,
+    pub manifest_json: String,
+    pub config_json: String,
+    pub script_file: String,
+    pub source_url: String,
+    pub update_md5: String,
+    pub enabled: bool,
+    pub priority: i64,
+    pub pending_update_json: String,
+    pub last_checked_at: i64,
+    pub updated_at: i64,
+}
+
+fn map_ext_script_row(r: &Row) -> rusqlite::Result<ExtScriptRecord> {
+    Ok(ExtScriptRecord {
+        id: r.get(0)?,
+        name: r.get(1)?,
+        version: r.get(2)?,
+        author: r.get(3)?,
+        description: r.get(4)?,
+        manifest_json: r.get(5)?,
+        config_json: r.get(6)?,
+        script_file: r.get(7)?,
+        source_url: r.get(8)?,
+        update_md5: r.get(9)?,
+        enabled: r.get::<_, i64>(10)? != 0,
+        priority: r.get(11)?,
+        pending_update_json: r.get(12)?,
+        last_checked_at: r.get(13)?,
+        updated_at: r.get(14)?,
+    })
+}
+
+pub fn list_ext_scripts(conn: &Connection) -> Vec<ExtScriptRecord> {
+    let mut stmt = match conn.prepare(
+        "SELECT id, name, version, author, description, manifest_json, config_json,
+                script_file, source_url, update_md5, enabled, priority,
+                pending_update_json, last_checked_at, updated_at
+         FROM ext_scripts
+         ORDER BY priority ASC, updated_at DESC",
+    ) {
+        Ok(s) => s,
+        Err(_) => return vec![],
+    };
+    stmt.query_map([], map_ext_script_row)
+        .map(|it| it.filter_map(|r| r.ok()).collect())
+        .unwrap_or_default()
+}
+
+pub fn get_ext_script(conn: &Connection, id: &str) -> Option<ExtScriptRecord> {
+    conn.query_row(
+        "SELECT id, name, version, author, description, manifest_json, config_json,
+                script_file, source_url, update_md5, enabled, priority,
+                pending_update_json, last_checked_at, updated_at
+         FROM ext_scripts WHERE id = ?1",
+        params![id],
+        map_ext_script_row,
+    )
+    .optional()
+    .ok()
+    .flatten()
+}
+
+pub fn upsert_ext_script(conn: &Connection, rec: &ExtScriptRecord) -> Result<(), String> {
+    conn.execute(
+        "INSERT INTO ext_scripts(
+           id, name, version, author, description, manifest_json, config_json,
+           script_file, source_url, update_md5, enabled, priority,
+           pending_update_json, last_checked_at, updated_at
+         ) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)
+         ON CONFLICT(id) DO UPDATE SET
+           name = excluded.name,
+           version = excluded.version,
+           author = excluded.author,
+           description = excluded.description,
+           manifest_json = excluded.manifest_json,
+           config_json = excluded.config_json,
+           script_file = excluded.script_file,
+           source_url = CASE WHEN excluded.source_url = '' THEN ext_scripts.source_url ELSE excluded.source_url END,
+           update_md5 = excluded.update_md5,
+           enabled = excluded.enabled,
+           pending_update_json = excluded.pending_update_json,
+           last_checked_at = excluded.last_checked_at,
+           updated_at = excluded.updated_at",
+        params![
+            rec.id,
+            rec.name,
+            rec.version,
+            rec.author,
+            rec.description,
+            rec.manifest_json,
+            rec.config_json,
+            rec.script_file,
+            rec.source_url,
+            rec.update_md5,
+            if rec.enabled { 1i64 } else { 0i64 },
+            rec.priority,
+            rec.pending_update_json,
+            rec.last_checked_at,
+            rec.updated_at
+        ],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+pub fn update_ext_script_config(conn: &Connection, id: &str, config_json: &str) -> Result<(), String> {
+    conn.execute(
+        "UPDATE ext_scripts SET config_json = ?2 WHERE id = ?1",
+        params![id, config_json],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+pub fn set_ext_script_enabled(conn: &Connection, id: &str, enabled: bool) -> Result<(), String> {
+    conn.execute(
+        "UPDATE ext_scripts SET enabled = ?2 WHERE id = ?1",
+        params![id, if enabled { 1i64 } else { 0i64 }],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+pub fn set_ext_script_pending_update(
+    conn: &Connection,
+    id: &str,
+    pending_json: &str,
+    checked_at: i64,
+) -> Result<(), String> {
+    conn.execute(
+        "UPDATE ext_scripts SET pending_update_json = ?2, last_checked_at = ?3 WHERE id = ?1",
+        params![id, pending_json, checked_at],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+pub fn reorder_ext_scripts(conn: &Connection, ids: &[String]) -> Result<(), String> {
+    for (idx, id) in ids.iter().enumerate() {
+        conn.execute(
+            "UPDATE ext_scripts SET priority = ?2 WHERE id = ?1",
+            params![id, idx as i64],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+pub fn delete_ext_script(conn: &Connection, id: &str) -> Option<String> {
+    let script_file = get_ext_script(conn, id).map(|r| r.script_file);
+    let _ = conn.execute("DELETE FROM ext_scripts WHERE id = ?1", params![id]);
+    script_file
+}
+
 #[cfg(test)]
 mod migration_tests {
     use super::*;
@@ -1798,5 +1996,53 @@ mod migration_tests {
         // 已带远程标识的列表不再参与同名匹配
         let miss = find_playlist_by_remote(&conn, "netease", "888", "不存在的名字");
         assert!(miss.is_none());
+    }
+
+    #[test]
+    fn ext_scripts_crud_and_priority_work() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(SCHEMA).unwrap();
+        migrate(&conn);
+
+        let rec = ExtScriptRecord {
+            id: "test.script.a".into(),
+            name: "Script A".into(),
+            version: "1.0.0".into(),
+            author: "dev".into(),
+            description: "desc".into(),
+            manifest_json: "{}".into(),
+            config_json: r#"{"apiKey":"k1"}"#.into(),
+            script_file: "test.script.a.js".into(),
+            source_url: "https://example.com/a.js".into(),
+            update_md5: "abc".into(),
+            enabled: true,
+            priority: 1,
+            pending_update_json: String::new(),
+            last_checked_at: 100,
+            updated_at: 200,
+        };
+        upsert_ext_script(&conn, &rec).unwrap();
+        let list = list_ext_scripts(&conn);
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].config_json, r#"{"apiKey":"k1"}"#);
+
+        update_ext_script_config(&conn, "test.script.a", r#"{"apiKey":"k2"}"#).unwrap();
+        set_ext_script_enabled(&conn, "test.script.a", false).unwrap();
+        set_ext_script_pending_update(
+            &conn,
+            "test.script.a",
+            r#"{"version":"1.2.0","url":"https://example.com/v2.js","notes":"fix"}"#,
+            300,
+        )
+        .unwrap();
+
+        let fetched = get_ext_script(&conn, "test.script.a").unwrap();
+        assert!(!fetched.enabled);
+        assert_eq!(fetched.config_json, r#"{"apiKey":"k2"}"#);
+        assert!(fetched.pending_update_json.contains("1.2.0"));
+
+        let removed_file = delete_ext_script(&conn, "test.script.a");
+        assert_eq!(removed_file.as_deref(), Some("test.script.a.js"));
+        assert!(list_ext_scripts(&conn).is_empty());
     }
 }

@@ -629,6 +629,15 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => 
       })
     );
 
+    unbinds.push(
+      await listenEvent<{ id: string; name: string; version: string }>("ext_script://updated", (p) => {
+        get().toast(
+          tr(`音源脚本「${p.name}」已自动更新至 ${p.version}`, `Audio script "${p.name}" auto-updated to ${p.version}`),
+          "success"
+        );
+      })
+    );
+
     // 窗口卸载前补写最后一次页面与播放快照
     const onBeforeUnload = () => {
       const s = get();
@@ -878,6 +887,9 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => 
         autoUpdate: settings.autoUpdate ?? true,
         wasapiExclusive: settings.wasapiExclusive ?? false,
         cacheLimit: settings.cacheLimit ?? 2 * 1024 * 1024 * 1024,
+        playbackFallbackEnabled: settings.playbackFallbackEnabled ?? true,
+        extScriptFallbackEnabled: settings.extScriptFallbackEnabled ?? false,
+        extScriptAutoUpdate: settings.extScriptAutoUpdate ?? true,
         ...viewPatch,
         ...playbackPatch,
         ready: true,
@@ -905,6 +917,12 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => 
       get().refreshRecentOnline();
       get().loadManualOrder("library");
       get().loadManualOrder("liked");
+      // 延迟检查音源脚本自动更新（不抢占启动期音频与曲库初始化资源）
+      if (settings.extScriptAutoUpdate ?? true) {
+        setTimeout(() => {
+          api.extScriptCheckAllUpdates().catch(() => {});
+        }, 4000);
+      }
       // 恢复桌面歌词开启与锁定状态（已挂载 dlyrics://ready 与 dlyrics://lock 监听，可安全握手）
       try {
         if (localStorage.getItem(DLYRICS_OPEN_KEY) === "1") {

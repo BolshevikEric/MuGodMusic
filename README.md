@@ -31,6 +31,10 @@
 * **网易云音乐**：支持单曲与歌单搜索、歌单分享链接 / `163cn.tv` 短链 / ID 直达、榜单、每日推荐、私人 FM、扫码登录与红心同步。
 * **QQ 音乐**：基于 `SearchCgiService` 与歌单检索，支持单曲/歌单搜索、链接与短链直达、榜单、QQ / 微信扫码登录与全分页歌单导入。
 * **Navidrome · Bilibili · 直链音源**：支持连接自建 Navidrome/Subsonic 服务器（密码由系统凭据管理器托管）、B 站视频/UP 主空间/合集/收藏夹音频解析、自定义 HTTP/HTTPS 直链播放。
+* **外部音源脚本与智能换源（策略 B）**：
+  * **「在线音源 → 音源脚本」独立子模块**：支持通过本地 `.js`、粘贴源码或远程 URL 导入 CeruMusic v3 兼容音源脚本，支持参数配置编辑、多脚本优先级排序、单曲测试与脚本内置/远程自动更新；
+  * **Rust 内嵌 `rquickjs` 轻量沙箱**：无需 Node.js，支持 `share.resolve` 与 `activate` 插件解析及自定义 HTTP 请求头透传；
+  * **三级路由优先级与失败原因识别**：搜索仍走原生网易云/QQ/酷狗模块，播放严格按 **歌曲原源 > 原有三源（策略 B 同曲匹配） > 音源脚本（需开启开关）** 执行；自动识别未登录、登录过期、无 VIP、无版权/下架再换源（三源全未登录且开脚本时跳过无效试探直连脚本），5 层同曲门禁防止播错 Live/伴奏/翻唱版本，并在前景开播时通过轻提示展示当前生效来源。
 * **统一边下边播与本地库**：所有在线曲目统一走预缓冲边下边播与 LRU 本地缓存；本地库支持多目录并行扫描与增量入库，支持本地/在线混排歌单与侧边栏拖拽排序，支持 `.m3u8` 导出与导入（兼容 `# mugodmusic:` 与 `# rustmusic:` 在线曲目注释）。
 
 ### 3. 逐字歌词、独立桌面歌词与视觉主题
@@ -108,14 +112,15 @@ cargo run --manifest-path src-tauri/Cargo.toml --example asset_signer -- sign <�
 ├── src/                         # React + TypeScript + Zustand 前端
 │   ├── components/              # 播放器控件、桌面歌词设置、主题/皮肤/更新弹窗
 │   ├── desktop-lyrics/          # 独立桌面歌词渲染窗口
-│   ├── store/                   # Zustand 状态切片与会话恢复
-│   └── views/                   # 歌单、曲库、在线曲库、设置等视图
+│   ├── store/                   # Zustand 状态切片、跨平台换源调度与会话恢复
+│   └── views/                   # 歌单、曲库、在线曲库、音源脚本管理、设置等视图
 └── src-tauri/                   # Rust + Tauri 2 后端
     ├── examples/                # 签名工具 (asset_signer) 与诊断示例
     ├── extensions/              # GNOME Shell 顶栏歌词扩展
     └── src/
-        ├── commands/            # Tauri 命令路由
+        ├── commands/            # Tauri 命令路由（含音源脚本管理与策略 B 匹配）
         ├── engine/              # pure-Rust 解码、EQ、FFT、WASAPI 独占与流缓存
+        ├── ext_source/          # rquickjs 轻量沙箱与 CeruMusic v3 宿主兼容层
         ├── kugou/               # 酷狗双模式协议（搜索 / 歌单 / 概念版签到 / KRC）
         ├── netease.rs / qq/     # 网易云与 QQ 音乐接口客户端
         ├── bilibili.rs / navidrome.rs

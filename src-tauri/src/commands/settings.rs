@@ -118,6 +118,15 @@ pub async fn get_settings(state: State<'_, AppState>) -> Result<SettingsPayload,
         .map(|s| crate::i18n::normalize_pref(&s).to_string())
         .unwrap_or_else(|| "auto".to_string());
     let last_playback_pos = db::get_setting(&conn, "last_playback_pos").filter(|s| !s.is_empty());
+    let playback_fallback_enabled = db::get_setting(&conn, "playback_fallback_enabled")
+        .map(|s| s != "false")
+        .unwrap_or(true);
+    let ext_script_fallback_enabled = db::get_setting(&conn, "ext_script_fallback_enabled")
+        .map(|s| s == "true")
+        .unwrap_or(false);
+    let ext_script_auto_update = db::get_setting(&conn, "ext_script_auto_update")
+        .map(|s| s != "false")
+        .unwrap_or(true);
     Ok(SettingsPayload {
         volume,
         speed,
@@ -133,6 +142,9 @@ pub async fn get_settings(state: State<'_, AppState>) -> Result<SettingsPayload,
         wasapi_exclusive,
         language,
         last_playback_pos,
+        playback_fallback_enabled,
+        ext_script_fallback_enabled,
+        ext_script_auto_update,
     })
 }
 
@@ -465,5 +477,50 @@ pub async fn set_cache_limit(state: State<'_, AppState>, bytes: u64) -> Result<(
         db::set_setting(&conn, "cache_limit", &bytes.to_string());
     }
     engine_clone(&state).set_cache_limit(bytes);
+    Ok(())
+}
+
+/// 设置自动跨平台换源（策略 B）开关
+#[tauri::command]
+pub async fn set_playback_fallback_enabled(
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> Result<(), String> {
+    let conn = state.db.lock();
+    db::set_setting(
+        &conn,
+        "playback_fallback_enabled",
+        if enabled { "true" } else { "false" },
+    );
+    Ok(())
+}
+
+/// 设置外部音源脚本兜底开关
+#[tauri::command]
+pub async fn set_ext_script_fallback_enabled(
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> Result<(), String> {
+    let conn = state.db.lock();
+    db::set_setting(
+        &conn,
+        "ext_script_fallback_enabled",
+        if enabled { "true" } else { "false" },
+    );
+    Ok(())
+}
+
+/// 设置外部音源脚本自动更新开关
+#[tauri::command]
+pub async fn set_ext_script_auto_update(
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> Result<(), String> {
+    let conn = state.db.lock();
+    db::set_setting(
+        &conn,
+        "ext_script_auto_update",
+        if enabled { "true" } else { "false" },
+    );
     Ok(())
 }

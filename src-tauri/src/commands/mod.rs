@@ -3,6 +3,7 @@
 mod app;
 mod bilibili;
 mod download;
+mod ext_source;
 mod kugou;
 mod library;
 mod lyrics;
@@ -18,6 +19,7 @@ mod updater;
 pub use app::*;
 pub use bilibili::*;
 pub use download::*;
+pub use ext_source::*;
 pub use kugou::*;
 pub use library::*;
 pub use lyrics::*;

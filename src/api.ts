@@ -15,6 +15,12 @@ import type {
   SourceItem,
   TrackMeta,
   BiliSpaceItem,
+  AuthStatusSnapshot,
+  OnlinePlayOutcome,
+  FallbackCandidate,
+  ExtScriptView,
+  ExtScriptUpdateInfo,
+  ExtScriptPlayResult,
 } from "./types";
 
 export const api = {
@@ -485,6 +491,97 @@ export const api = {
   fetchCover: (url: string) => invoke<string>("fetch_cover", { url }),
   desktopLyricsSetAlwaysTop: (on: boolean) =>
     invoke<void>("desktop_lyrics_set_always_top", { on }),
+  setPlaybackFallbackEnabled: (enabled: boolean) =>
+    invoke<void>("set_playback_fallback_enabled", { enabled }),
+  setExtScriptFallbackEnabled: (enabled: boolean) =>
+    invoke<void>("set_ext_script_fallback_enabled", { enabled }),
+  setExtScriptAutoUpdate: (enabled: boolean) =>
+    invoke<void>("set_ext_script_auto_update", { enabled }),
+  authStatusSnapshot: () =>
+    invoke<AuthStatusSnapshot>("auth_status_snapshot"),
+  onlinePlayClassified: (req: {
+    kind: "netease" | "qq" | "kugou";
+    netease?: {
+      id: number;
+      title: string;
+      artist: string;
+      album: string;
+      cover: string;
+      durationMs: number;
+      vip?: boolean;
+    };
+    qq?: {
+      songmid: string;
+      title: string;
+      artist: string;
+      album: string;
+      albumMid: string;
+      mediaMid: string;
+      durationMs: number;
+      vip: boolean;
+    };
+    kugou?: {
+      hash: string;
+      title: string;
+      artist: string;
+      album: string;
+      cover: string;
+      durationMs: number;
+      vip: boolean;
+      albumAudioId: number;
+      albumId: number;
+      hqHash: string;
+      sqHash: string;
+      superHash: string;
+    };
+  }) => invoke<OnlinePlayOutcome>("online_play_classified", { req }),
+  fallbackMatchCandidates: (req: {
+    originKind: string;
+    title: string;
+    artist: string;
+    album: string;
+    durationMs: number;
+    targetKinds: string[];
+  }) => invoke<FallbackCandidate[]>("fallback_match_candidates", { req }),
+  extScriptsList: () => invoke<ExtScriptView[]>("ext_scripts_list"),
+  extScriptImport: (code: string, sourceUrl?: string) =>
+    invoke<ExtScriptView>("ext_script_import", { code, sourceUrl }),
+  extScriptImportUrl: (url: string) =>
+    invoke<ExtScriptView>("ext_script_import_url", { url }),
+  extScriptSetEnabled: (id: string, enabled: boolean) =>
+    invoke<void>("ext_script_set_enabled", { id, enabled }),
+  extScriptUpdateConfig: (id: string, configJson: string) =>
+    invoke<void>("ext_script_update_config", { id, configJson }),
+  extScriptReorder: (ids: string[]) =>
+    invoke<void>("ext_script_reorder", { ids }),
+  extScriptDelete: (id: string) =>
+    invoke<void>("ext_script_delete", { id }),
+  extScriptCheckUpdate: (id: string) =>
+    invoke<ExtScriptUpdateInfo | null>("ext_script_check_update", { id }),
+  extScriptApplyUpdate: (id: string) =>
+    invoke<ExtScriptView>("ext_script_apply_update", { id }),
+  extScriptCheckAllUpdates: () =>
+    invoke<string[]>("ext_script_check_all_updates"),
+  extScriptTest: (id: string, platform: string, songId: string) =>
+    invoke<{ url: string; quality: string; provider: string }>("ext_script_test", {
+      id,
+      platform,
+      songId,
+    }),
+  extScriptPlay: (req: {
+    resolvePlatform: string;
+    resolveSongId: string;
+    mediaMid?: string;
+    hash?: string;
+    displayKind: string;
+    displayId: string;
+    title: string;
+    artist: string;
+    album: string;
+    cover: string;
+    durationMs: number;
+    vip?: boolean;
+  }) => invoke<ExtScriptPlayResult>("ext_script_play", { req }),
 };
 
 export { convertFileSrc };

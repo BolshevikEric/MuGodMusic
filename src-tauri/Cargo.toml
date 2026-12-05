@@ -1,6 +1,6 @@
 [package]
 name = "mugodmusic"
-version = "0.8.0"
+version = "0.8.1"
 description = "MuGodMusic - 跨平台高性能高解析度桌面音乐播放器"
 authors = ["BolshevikEric"]
 license = "Apache-2.0"
@@ -61,6 +61,8 @@ filetime = "0.2"
 encoding_rs = "0.8"
 # 更新包 ed25519 签名校验（updater 验签 + examples/asset_signer 签名工具）
 ed25519-dalek = "2"
+# 外部音源脚本轻量沙箱运行时（CeruMusic v3 插件脚本兼容层）
+rquickjs = "0.15"
 
 [target.'cfg(windows)'.dependencies]
 # WebView2 TrySuspend：托盘隐藏时挂起渲染进程回收内存

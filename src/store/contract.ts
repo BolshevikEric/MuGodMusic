@@ -155,8 +155,18 @@ export interface Store {
       | ((cur: import("../types").SourcesResult | null) => import("../types").SourcesResult | null)
   ): void;
   /** 在线音源页当前音源页签（切页保留） */
-  sourcesTab: "bilibili" | "navidrome" | "other" | "downloads";
-  setSourcesTab(t: "bilibili" | "navidrome" | "other" | "downloads"): void;
+  sourcesTab: "bilibili" | "navidrome" | "other" | "scripts" | "downloads";
+  setSourcesTab(t: "bilibili" | "navidrome" | "other" | "scripts" | "downloads"): void;
+
+  /** 自动跨平台换源策略 B 开关 */
+  playbackFallbackEnabled: boolean;
+  setPlaybackFallbackEnabled(enabled: boolean): void;
+  /** 启用外部音源脚本兜底开关 */
+  extScriptFallbackEnabled: boolean;
+  setExtScriptFallbackEnabled(enabled: boolean): void;
+  /** 允许音源脚本自动更新开关 */
+  extScriptAutoUpdate: boolean;
+  setExtScriptAutoUpdate(enabled: boolean): void;
 
   quality: string;
   /** 三源分别的播放音质（standard/high/lossless/hires，qq 另有 master=甄品母带） */

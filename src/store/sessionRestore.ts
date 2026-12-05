@@ -32,7 +32,7 @@ const VALID_VIEWS = new Set<ViewName>([
   "album",
 ]);
 
-const VALID_SOURCES_TABS = new Set(["bilibili", "navidrome", "other", "downloads"] as const);
+const VALID_SOURCES_TABS = new Set(["bilibili", "navidrome", "other", "scripts", "downloads"] as const);
 
 export interface SavedOnlineRecCtx {
   origin: "top" | "playlist" | "daily" | "fm";
@@ -54,7 +54,7 @@ export interface SavedViewSession {
   detailName?: string;
   detailSource?: "netease" | "qq" | "kugou" | null;
   viewHistory?: { view: ViewName; viewParam: number; detailName: string }[];
-  sourcesTab?: "bilibili" | "navidrome" | "other" | "downloads";
+  sourcesTab?: "bilibili" | "navidrome" | "other" | "scripts" | "downloads";
   onlineSearchType?: Record<OnlineSource, OnlineSearchType>;
   onlineLastKw?: Record<OnlineSource, string>;
   onlineRecCtx?: Partial<Record<OnlineSource, SavedOnlineRecCtx | null>>;

@@ -26,6 +26,7 @@ import { consumePendingSourcesRestore } from "../store/sessionRestore";
 import { useI18n } from "../i18n";
 import { api } from "../api";
 import NavidromePanel from "./NavidromePanel";
+import ExtScriptsPanel from "./ExtScriptsPanel";
 import { UpFollowRow } from "./online/BiliFollowRow";
 import { BiliPlaylistPickerModal } from "./online/BiliPlaylistPickerModal";
 import { BiliSpaceCard } from "./online/BiliSpaceCard";
@@ -42,12 +43,13 @@ const ORDERS: { key: "pubdate" | "click" | "stow"; zh: string; en: string }[] = 
   { key: "stow", zh: "最多收藏", en: "Most Favorited" },
 ];
 
-type SourceTab = "bilibili" | "navidrome" | "other" | "downloads";
+type SourceTab = "bilibili" | "navidrome" | "other" | "scripts" | "downloads";
 
 const TABS: { key: SourceTab; zh: string; en: string }[] = [
   { key: "bilibili", zh: "Bilibili", en: "Bilibili" },
   { key: "navidrome", zh: "Navidrome", en: "Navidrome" },
   { key: "other", zh: "其它", en: "Other" },
+  { key: "scripts", zh: "音源脚本", en: "Scripts" },
   { key: "downloads", zh: "已下载", en: "Downloads" },
 ];
 
@@ -983,15 +985,14 @@ export default function SourcesView() {
             保留连接状态、当前页面（导航栈）与滚动位置，
             切回来不再闪登录页重新自动连接 */}
         {tab === "downloads" && <DownloadsPanel />}
-
-
-
+        {tab === "scripts" && <ExtScriptsPanel />}
 
         <div className={tab === "navidrome" ? "h-full" : "hidden"}>
           <NavidromePanel />
         </div>
         {tab !== "navidrome" &&
           tab !== "downloads" &&
+          tab !== "scripts" &&
           (!result || !tabResult ? (
           <div className="h-full flex flex-col items-center justify-center gap-3 text-[var(--ink-3)]">
             <div

@@ -92,6 +92,19 @@ fn active_mode_from_db(conn: &rusqlite::Connection) -> crate::kugou::KgMode {
     mode
 }
 
+/// 判断当前活跃酷狗模式是否已登录（零网络请求）
+pub(crate) fn kg_is_logged_in(state: &AppState) -> bool {
+    let mode = {
+        let conn = state.db.lock();
+        active_mode_from_db(&conn)
+    };
+    let keys = kg_keys(mode);
+    let token = crate::credentials::get(keys.token).unwrap_or_default();
+    let conn = state.db.lock();
+    let userid = db::get_setting(&conn, keys.userid).unwrap_or_default();
+    !token.is_empty() && !userid.is_empty()
+}
+
 /// 酷狗登录凭证（token + userid），未登录为空串
 fn kg_credential(state: &State<AppState>, mode: crate::kugou::KgMode) -> (String, String) {
     let keys = kg_keys(mode);
@@ -198,7 +211,7 @@ pub async fn kugou_play(app: AppHandle, track: KgPlayReq) -> Result<(), String> 
 }
 
 /// 同步任务体：kg_prepare（可能触发设备注册）与取链都是阻塞网络调用
-fn kugou_play_task(app: &AppHandle, track: KgPlayReq) -> Result<(), String> {
+pub(crate) fn kugou_play_task(app: &AppHandle, track: KgPlayReq) -> Result<(), String> {
     let state = app.state::<AppState>();
     let quality = {
         let conn = state.db.lock();

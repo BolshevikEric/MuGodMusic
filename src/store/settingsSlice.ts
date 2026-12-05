@@ -25,6 +25,9 @@ type Fields = Pick<
   | "wasapiExclusive"
   | "cacheLimit"
   | "cacheBytes"
+  | "playbackFallbackEnabled"
+  | "extScriptFallbackEnabled"
+  | "extScriptAutoUpdate"
   | "setQuality"
   | "setCloseAction"
   | "setLanguage"
@@ -33,6 +36,9 @@ type Fields = Pick<
   | "setRestorePlayback"
   | "setWasapiExclusive"
   | "setCacheLimit"
+  | "setPlaybackFallbackEnabled"
+  | "setExtScriptFallbackEnabled"
+  | "setExtScriptAutoUpdate"
   | "refreshCacheBytes"
   | "clearCache"
 >;
@@ -48,6 +54,9 @@ export const createSettingsSlice: StateCreator<Store, [], [], Fields> = (set, ge
   wasapiExclusive: false,
   cacheLimit: 2 * 1024 * 1024 * 1024,
   cacheBytes: null,
+  playbackFallbackEnabled: true,
+  extScriptFallbackEnabled: false,
+  extScriptAutoUpdate: true,
   async clearCache() {
     try {
       const n = await api.clearCache();
@@ -150,6 +159,33 @@ export const createSettingsSlice: StateCreator<Store, [], [], Fields> = (set, ge
     set({ wasapiExclusive: enabled });
     api.setWasapiExclusive(enabled).catch((e) => {
       set({ wasapiExclusive: prev });
+      get().toast(String(e), "error");
+    });
+  },
+
+  setPlaybackFallbackEnabled(enabled) {
+    const prev = get().playbackFallbackEnabled;
+    set({ playbackFallbackEnabled: enabled });
+    api.setPlaybackFallbackEnabled(enabled).catch((e) => {
+      set({ playbackFallbackEnabled: prev });
+      get().toast(String(e), "error");
+    });
+  },
+
+  setExtScriptFallbackEnabled(enabled) {
+    const prev = get().extScriptFallbackEnabled;
+    set({ extScriptFallbackEnabled: enabled });
+    api.setExtScriptFallbackEnabled(enabled).catch((e) => {
+      set({ extScriptFallbackEnabled: prev });
+      get().toast(String(e), "error");
+    });
+  },
+
+  setExtScriptAutoUpdate(enabled) {
+    const prev = get().extScriptAutoUpdate;
+    set({ extScriptAutoUpdate: enabled });
+    api.setExtScriptAutoUpdate(enabled).catch((e) => {
+      set({ extScriptAutoUpdate: prev });
       get().toast(String(e), "error");
     });
   },

@@ -158,7 +158,7 @@ impl Engine {
                 let p = e.path();
                 let name = e.file_name().to_string_lossy().into_owned();
                 let is_part = p.extension().and_then(|x| x.to_str()) == Some("part");
-                let recognized = ["net-", "qq-", "kug-", "bili-", "nd-", "url-"]
+                let recognized = ["net-", "qq-", "kug-", "bili-", "nd-", "url-", "ext-"]
                     .iter()
                     .any(|p| name.starts_with(p));
                 if !recognized || is_part {

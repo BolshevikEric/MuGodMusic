@@ -31,6 +31,10 @@
 * **NetEase Cloud Music**: Track & playlist search, share link / `163cn.tv` short-link / ID direct open, charts, Daily Mix, Personal FM, QR login, and liked-track sync.
 * **QQ Music**: `SearchCgiService`-backed track & playlist search, share link / short-link resolution, charts, QQ/WeChat QR sign-in, and full playlist import.
 * **Navidrome · Bilibili · Direct URLs**: Self-hosted Subsonic/Navidrome integration with OS keyring password storage, Bilibili video/creator/collection audio streaming with subtitle lyrics, and direct HTTP/HTTPS audio URLs.
+* **External Audio Scripts & Smart Fallback (Strategy B)**:
+  * **Dedicated "Scripts" Submodule**: Import CeruMusic v3 compatible `.js` audio scripts via local file, pasted code, or remote URL; supports config overrides (`apiUrl`, `apiKey`), priority ordering, resolve testing, and built-in/URL auto-updates.
+  * **Embedded `rquickjs` Sandbox**: Lightweight in-process QuickJS runtime (zero Node.js dependency) with custom stream headers and `ext-` cache isolation.
+  * **3-Tier Priority Routing & Error Diagnosis**: Search remains purely on native NetEase/QQ/KuGou modules while playback follows **Original Source > Native Trio (Strategy B strict matching) > External Scripts (opt-in toggle)**; classifies missing login, expired session, VIP requirement, and copyright removal before switching, enforces 5-layer track verification (blocking mismatched Live/Instrumental/Cover variants), skips redundant native checks when all three sources are signed out with scripts enabled, and displays non-intrusive foreground source toasts.
 * **Local Library & Playlists**: Parallel multi-folder scanning with incremental SQLite WAL persistence, hybrid local/online playlists with drag-and-drop sidebar reordering, and `.m3u8` export/import (supports `# mugodmusic:` and legacy `# rustmusic:` entries).
 
 ### 3. Word-Level Lyrics, Floating Desktop Lyrics & Themes

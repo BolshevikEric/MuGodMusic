@@ -301,7 +301,7 @@ pub async fn qq_play(app: AppHandle, track: QqPlayReq) -> Result<(), String> {
 }
 
 /// 同步任务体：取链是阻塞网络调用（经 blocking 在专用线程池执行）
-fn qq_play_task(app: &AppHandle, track: QqPlayReq) -> Result<(), String> {
+pub(crate) fn qq_play_task(app: &AppHandle, track: QqPlayReq) -> Result<(), String> {
     let state = app.state::<AppState>();
     let quality_setting = {
         let conn = state.db.lock();

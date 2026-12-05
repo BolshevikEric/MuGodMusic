@@ -465,6 +465,12 @@ export interface SettingsPayload {
   language?: LanguagePref;
   /** 后端退出时兜底记录的精确播放位置 JSON */
   lastPlaybackPos?: string | null;
+  /** 自动跨平台换源策略 B（默认开启） */
+  playbackFallbackEnabled?: boolean;
+  /** 启用外部音源脚本兜底（默认关闭；需在在线音源页开启） */
+  extScriptFallbackEnabled?: boolean;
+  /** 允许音源脚本自动更新（默认开启） */
+  extScriptAutoUpdate?: boolean;
 }
 
 /** GitHub 最新 release 的更新信息（asset 为本平台安装包） */
@@ -496,4 +502,86 @@ export interface Toast {
   id: number;
   msg: string;
   type: "info" | "error" | "success";
+}
+
+export interface AuthStatusSnapshot {
+  netease: boolean;
+  qq: boolean;
+  kugou: boolean;
+  anyLoggedIn: boolean;
+  hasEnabledScript: boolean;
+}
+
+export type PlayFailureReason =
+  | "not_logged_in"
+  | "session_expired"
+  | "need_vip"
+  | "no_copyright"
+  | "rate_limited"
+  | "network_error"
+  | "missing_metadata";
+
+export interface OnlinePlayOutcome {
+  ok: boolean;
+  reason?: PlayFailureReason;
+  message?: string;
+  retryableFallback: boolean;
+}
+
+export interface FallbackCandidate {
+  kind: "netease" | "qq" | "kugou";
+  id: string;
+  title: string;
+  artist: string;
+  album: string;
+  cover: string;
+  durationMs: number;
+  mediaMid: string;
+  albumMid: string;
+  vip: boolean;
+  albumAudioId: number;
+  albumId: number;
+  hqHash: string;
+  sqHash: string;
+  superHash: string;
+  score: number;
+  playableLikely: boolean;
+}
+
+export interface ExtProviderDecl {
+  id: string;
+  name: string;
+  qualities: string[];
+}
+
+export interface ExtScriptUpdateInfo {
+  version: string;
+  url: string;
+  notes: string;
+}
+
+export interface ExtScriptView {
+  id: string;
+  name: string;
+  version: string;
+  author: string;
+  description: string;
+  homepage: string;
+  providers: ExtProviderDecl[];
+  defaultConfig: Record<string, unknown>;
+  config: Record<string, unknown>;
+  configKeys: string[];
+  sourceUrl: string;
+  enabled: boolean;
+  priority: number;
+  pendingUpdate?: ExtScriptUpdateInfo | null;
+  lastCheckedAt: number;
+  updatedAt: number;
+}
+
+export interface ExtScriptPlayResult {
+  scriptId: string;
+  scriptName: string;
+  provider: string;
+  quality: string;
 }

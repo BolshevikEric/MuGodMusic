@@ -5,12 +5,14 @@ import { tr } from "../i18n";
 import type { CurrentTrack, PlaylistEntryMeta, QueueItem } from "../types";
 import type { Store } from "./contract";
 import { capOnlineCache, pinnedIdsOf } from "./onlineCache";
+import { playOnlineWithFallback } from "./onlineFallback";
 import { savePlaybackSessionNow } from "./sessionRestore";
 import { pushDesktopLyrics } from "./util";
 
 let playRequestGen = 0;
 let seekRequestGen = 0;
 let lyricsRequestGen = 0;
+let sourceToastId: number | null = null;
 
 /** 若当前曲目是从会话快照恢复的“暂停未加载”状态，点播时先下发目标起始偏移再起播 */
 function startRestoredPlayback(
@@ -701,7 +703,8 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
     // 开播成功则清零连跳计数（含 VIP 熔断计数），并自愈清除本曲历史置灰标记
     //（元数据后补/状态恢复后同一曲目仍可正常播放，kugou 等无登录态
     // 刷新路径的来源也由此恢复；登录刷新的前缀清理只作兜底）
-    const ok = () => {
+    const ok = (sourceHint?: string) => {
+      if (myPlayGen !== playRequestGen) return;
       vipFailStreak = 0;
       set((s) => {
         const key = `${item.kind}:${item.id}`;
@@ -710,69 +713,33 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
         const { [key]: _cleared, ...rest } = s.unavailable;
         return { unavailable: rest, failStreak: 0, failToastId: null };
       });
+      if (sourceHint && (typeof document === "undefined" || !document.hidden)) {
+        if (sourceToastId != null) get().dismissToast(sourceToastId);
+        sourceToastId = get().toast(sourceHint, "info");
+      }
     };
 
     if (item.kind === "track") {
-      api.playTrack(item.id).then(ok).catch((e) => fail(String(e)));
+      api
+        .playTrack(item.id)
+        .then(() => ok(tr("当前使用「本地曲库」播放", 'Source: "Local Library"')))
+        .catch((e) => fail(String(e)));
     } else if (item.kind === "netease") {
-      const t = get().neteaseCache[item.id];
-      if (!t) {
-        fail(tr("曲目信息缺失，请重试", "Missing track metadata, please retry"));
-        return;
-      }
-      api
-        .neteasePlay({
-          id: t.id,
-          title: t.name,
-          artist: t.ar.map((a) => a.name).join(" / "),
-          album: t.al?.name ?? "",
-          cover: t.al?.picUrl ?? "",
-          durationMs: t.dt,
-        })
-        .then(ok)
-        .catch((e) => fail(String(e)));
-    } else if (item.kind === "qq") {
-      const t = get().qqCache[item.id];
-      if (!t) {
-        fail(tr("曲目信息缺失，请重试", "Missing track metadata, please retry"));
-        return;
-      }
-      api
-        .qqPlay({
-          songmid: t.id,
-          title: t.name,
-          artist: t.singer,
-          album: t.album,
-          albumMid: t.albumMid,
-          mediaMid: t.mediaMid,
-          durationMs: t.durationMs,
-          vip: t.vip ?? false,
-        })
-        .then(ok)
-        .catch((e) => fail(String(e)));
-    } else if (item.kind === "kugou") {
-      const t = get().kugouCache[item.id];
-      if (!t) {
-        fail(tr("曲目信息缺失，请重试", "Missing track metadata, please retry"));
-        return;
-      }
-      api
-        .kugouPlay({
-          hash: t.id,
-          title: t.name,
-          artist: t.singer,
-          album: t.album,
-          cover: t.cover,
-          durationMs: t.durationMs,
-          vip: t.vip ?? false,
-          albumAudioId: t.albumAudioId ?? 0,
-          albumId: t.albumId ?? 0,
-          hqHash: t.hqHash ?? "",
-          sqHash: t.sqHash ?? "",
-          superHash: t.superHash ?? "",
-        })
-        .then(ok)
-        .catch((e) => fail(String(e)));
+      void playOnlineWithFallback({
+        item: { kind: "netease", id: item.id },
+        get,
+        isStale: () => myPlayGen !== playRequestGen,
+        ok,
+        fail,
+      });
+    } else if (item.kind === "qq" || item.kind === "kugou") {
+      void playOnlineWithFallback({
+        item,
+        get,
+        isStale: () => myPlayGen !== playRequestGen,
+        ok,
+        fail,
+      });
     } else if (item.kind === "navidrome") {
       const t = get().ndCache[item.id as string];
       if (!t) {
@@ -790,7 +757,7 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
           cover: t.cover,
           durationMs: t.durationMs,
         })
-        .then(ok)
+        .then(() => ok(tr("当前使用「Navidrome」播放", 'Source: "Navidrome"')))
         .catch((e) => fail(String(e)));
     } else if (item.kind === "bilibili") {
       const t = get().biliCache[item.id as string];
@@ -807,10 +774,13 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
           cover: t.cover,
           durationMs: t.durationMs,
         })
-        .then(ok)
+        .then(() => ok(tr("当前使用「Bilibili」播放", 'Source: "Bilibili"')))
         .catch((e) => fail(String(e)));
     } else if (item.kind === "url") {
-      api.playSource(item.id).then(ok).catch((e) => fail(String(e)));
+      api
+        .playSource(item.id)
+        .then(() => ok(tr("当前使用「在线直链」播放", 'Source: "Direct URL"')))
+        .catch((e) => fail(String(e)));
     }
   },
   togglePlay() {

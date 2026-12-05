@@ -162,6 +162,12 @@ pub struct SettingsPayload {
     pub language: String,
     /// 后端退出时兜底记录的精确播放进度 JSON（托盘直接退出等场景下补齐最后几秒）
     pub last_playback_pos: Option<String>,
+    /// 自动跨平台换源策略 B（默认开启）
+    pub playback_fallback_enabled: bool,
+    /// 启用外部音源脚本兜底（默认关闭；需在在线音源页开启）
+    pub ext_script_fallback_enabled: bool,
+    /// 允许音源脚本自动更新（默认开启）
+    pub ext_script_auto_update: bool,
 }
 
 #[derive(Serialize, Clone, Debug)]
