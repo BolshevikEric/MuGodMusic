@@ -441,10 +441,16 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => 
       })
     );
 
-    // 播放中的音频下载失败：标记待消费（ended 事件紧随其后）
+    // 播放中的音频下载失败：已开播的由紧随其后的 ended 消费，
+    // 预缓冲阶段未开播即失败（不会触发新曲 ended）则立即上报失败避免卡死
     unbinds.push(
-      await listenEvent<{ error: string }>("player://download-failed", (p) => {
-        pendingDownloadFail = p.error;
+      await listenEvent<{ error: string; streaming?: boolean }>("player://download-failed", (p) => {
+        if (p.streaming) {
+          pendingDownloadFail = p.error;
+        } else {
+          pendingDownloadFail = null;
+          get().reportPlaybackFailure(p.error);
+        }
       })
     );
 

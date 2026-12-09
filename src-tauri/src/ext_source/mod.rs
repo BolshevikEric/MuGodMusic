@@ -294,6 +294,30 @@ pub fn resolve_url(
     config_override_json: &str,
     req: &ScriptResolveReq,
 ) -> Result<ScriptResolveOut, String> {
+    resolve_url_with_probe(code, config_override_json, req, |_| Ok(()))
+}
+
+/// 解析播放直链并对命中结果执行轻量级 HTTP 可下载性探活，
+/// 防止脚本返回空路径域名或 403/404 假链接误导调度器跳过后续兜底源。
+pub fn resolve_playable_url(
+    code: &str,
+    config_override_json: &str,
+    req: &ScriptResolveReq,
+) -> Result<ScriptResolveOut, String> {
+    resolve_url_with_probe(code, config_override_json, req, |out| {
+        crate::net::probe_media_url(&out.url, Some(&out.headers), Duration::from_secs(5))
+    })
+}
+
+fn resolve_url_with_probe<F>(
+    code: &str,
+    config_override_json: &str,
+    req: &ScriptResolveReq,
+    mut validate: F,
+) -> Result<ScriptResolveOut, String>
+where
+    F: FnMut(&ScriptResolveOut) -> Result<(), String>,
+{
     let manifest = parse_manifest(code)?;
     let ceru_source = to_ceru_source(&req.platform).to_string();
     let declared_qualities = manifest
@@ -307,8 +331,12 @@ pub fn resolve_url(
         return Err(format!("脚本「{}」不支持平台 {ceru_source}", manifest.name));
     }
 
-    let qualities = map_quality_candidates(&req.quality, declared_qualities);
-    let target_quality = qualities.first().cloned().unwrap_or_else(|| "320k".to_string());
+    let mut qualities = map_quality_candidates(&req.quality, declared_qualities);
+    if qualities.is_empty() {
+        qualities.push("320k".to_string());
+    }
+    qualities.truncate(3);
+
     let cfg_val = merged_config_json(&manifest, config_override_json);
     let manifest_json = serde_json::json!({
         "id": manifest.id,
@@ -319,104 +347,158 @@ pub fn resolve_url(
         "provides": { "providers": manifest.providers }
     });
 
-    let sb = Sandbox::new(Duration::from_secs(14))?;
+    let sb = Sandbox::new(Duration::from_secs(20))?;
     sb.eval_script(code, Duration::from_secs(5))?;
 
+    let media_mid_val = if req.media_mid.is_empty() {
+        req.song_id.as_str()
+    } else {
+        req.media_mid.as_str()
+    };
+    let hash_val = if !req.hash.is_empty() {
+        req.hash.as_str()
+    } else if ceru_source == "kg" {
+        req.song_id.as_str()
+    } else {
+        ""
+    };
     let music_info = serde_json::json!({
         "id": req.song_id,
-        "songmid": if req.media_mid.is_empty() { &req.song_id } else { &req.media_mid },
-        "hash": if req.hash.is_empty() { &req.song_id } else { &req.hash },
+        "songmid": req.song_id,
+        "strMediaMid": media_mid_val,
+        "mediaMid": req.media_mid,
+        "hash": hash_val,
         "name": req.title,
         "singer": req.artist,
         "albumName": req.album
     });
 
+    let mut last_err = String::new();
+
     // 路径 1：轻量级 share.resolve（单曲直链最快速，不初始化冗余列表/歌词/导入器逻辑）
     if manifest.has_share_module {
-        let script_body = format!(
-            r#"
-            var m = {manifest_json};
-            var cfg = {cfg_val};
-            var ctx = globalThis.__buildCeruCtx(m, cfg, {{ allowUpdateCheck: false }});
-            var shareFactory = exports.modules["share.resolve"];
-            var resolver = await shareFactory(ctx);
-            if (!resolver || typeof resolver.musicUrl !== "function") {{
-              throw new Error("share.resolve 未提供 musicUrl");
-            }}
-            var url = await resolver.musicUrl({source}, {info}, {quality});
-            return typeof url === "string" ? {{ url: url, headers: {{}} }} : url;
-            "#,
-            manifest_json = manifest_json,
-            cfg_val = cfg_val,
-            source = serde_json::to_string(&ceru_source).unwrap(),
-            info = music_info,
-            quality = serde_json::to_string(&target_quality).unwrap(),
-        );
-        if let Ok(val) = sb.run_async_json(&script_body, Duration::from_secs(10)) {
-            if let Some(out) = extract_resolved_url(&val, &target_quality, &ceru_source) {
-                return Ok(out);
+        for target_quality in &qualities {
+            let script_body = format!(
+                r#"
+                if (!globalThis.__rustmusicShareResolver) {{
+                  var m = {manifest_json};
+                  var cfg = {cfg_val};
+                  var ctx = globalThis.__buildCeruCtx(m, cfg, {{ allowUpdateCheck: false }});
+                  var shareFactory = exports.modules["share.resolve"];
+                  var resolver = await shareFactory(ctx);
+                  if (!resolver || typeof resolver.musicUrl !== "function") {{
+                    throw new Error("share.resolve 未提供 musicUrl");
+                  }}
+                  globalThis.__rustmusicShareResolver = resolver;
+                }}
+                var url = await globalThis.__rustmusicShareResolver.musicUrl({source}, {info}, {quality});
+                return typeof url === "string" ? {{ url: url, headers: {{}} }} : url;
+                "#,
+                manifest_json = manifest_json,
+                cfg_val = cfg_val,
+                source = serde_json::to_string(&ceru_source).unwrap(),
+                info = music_info,
+                quality = serde_json::to_string(target_quality).unwrap(),
+            );
+            match sb.run_async_json(&script_body, Duration::from_secs(10)) {
+                Ok(val) => match extract_resolved_url(&val, target_quality, &ceru_source) {
+                    Ok(out) => match validate(&out) {
+                        Ok(()) => return Ok(out),
+                        Err(e) => last_err = e,
+                    },
+                    Err(e) => last_err = e,
+                },
+                Err(e) => last_err = e,
             }
         }
     }
 
     // 路径 2：完整插件激活 activate(ctx) -> provider.tracks.resolve(...)
     if manifest.has_activate {
-        let script_body = format!(
-            r#"
-            var m = {manifest_json};
-            var cfg = {cfg_val};
-            var ctx = globalThis.__buildCeruCtx(m, cfg, {{ allowUpdateCheck: false }});
-            await exports.activate(ctx);
-            var prov = globalThis.__hostProviders[{source}];
-            if (!prov || !prov.tracks || typeof prov.tracks.resolve !== "function") {{
-              throw new Error("脚本未注册音源解析器: " + {source});
-            }}
-            var resRef = {{
-              pluginId: m.id,
-              providerId: {source},
-              kind: "track",
-              id: {song_id},
-              data: {info}
-            }};
-            var op = {{ id: "rustmusic-resolve-" + Date.now(), userIntent: true, signal: new AbortController().signal }};
-            return await prov.tracks.resolve(resRef, {quality}, op);
-            "#,
-            manifest_json = manifest_json,
-            cfg_val = cfg_val,
-            source = serde_json::to_string(&ceru_source).unwrap(),
-            song_id = serde_json::to_string(&req.song_id).unwrap(),
-            info = music_info,
-            quality = serde_json::to_string(&target_quality).unwrap(),
-        );
-        let val = sb.run_async_json(&script_body, Duration::from_secs(12))?;
-        if let Some(out) = extract_resolved_url(&val, &target_quality, &ceru_source) {
-            return Ok(out);
+        for target_quality in &qualities {
+            let script_body = format!(
+                r#"
+                if (!globalThis.__rustmusicActivated) {{
+                  var m = {manifest_json};
+                  var cfg = {cfg_val};
+                  var ctx = globalThis.__buildCeruCtx(m, cfg, {{ allowUpdateCheck: false }});
+                  await exports.activate(ctx);
+                  globalThis.__rustmusicActivated = true;
+                }}
+                var prov = globalThis.__hostProviders[{source}];
+                if (!prov || !prov.tracks || typeof prov.tracks.resolve !== "function") {{
+                  throw new Error("脚本未注册音源解析器: " + {source});
+                }}
+                var resRef = {{
+                  pluginId: {plugin_id},
+                  providerId: {source},
+                  kind: "track",
+                  id: {song_id},
+                  data: {info}
+                }};
+                var op = {{ id: "rustmusic-resolve-" + Date.now(), userIntent: true, signal: new AbortController().signal }};
+                return await prov.tracks.resolve(resRef, {quality}, op);
+                "#,
+                manifest_json = manifest_json,
+                cfg_val = cfg_val,
+                plugin_id = serde_json::to_string(&manifest.id).unwrap(),
+                source = serde_json::to_string(&ceru_source).unwrap(),
+                song_id = serde_json::to_string(&req.song_id).unwrap(),
+                info = music_info,
+                quality = serde_json::to_string(target_quality).unwrap(),
+            );
+            match sb.run_async_json(&script_body, Duration::from_secs(12)) {
+                Ok(val) => match extract_resolved_url(&val, target_quality, &ceru_source) {
+                    Ok(out) => match validate(&out) {
+                        Ok(()) => return Ok(out),
+                        Err(e) => last_err = e,
+                    },
+                    Err(e) => last_err = e,
+                },
+                Err(e) => last_err = e,
+            }
         }
-        let msg = val
-            .get("message")
-            .and_then(|v| v.as_str())
-            .unwrap_or("脚本未能返回有效播放链接");
-        return Err(msg.to_string());
     }
 
-    Err("脚本未返回有效的音频直链".to_string())
+    Err(if last_err.is_empty() {
+        "脚本未返回有效的音频直链".to_string()
+    } else {
+        last_err
+    })
 }
 
 fn extract_resolved_url(
     val: &serde_json::Value,
     quality: &str,
     provider: &str,
-) -> Option<ScriptResolveOut> {
+) -> Result<ScriptResolveOut, String> {
     if val.get("ok").and_then(|b| b.as_bool()) == Some(false) {
-        return None;
+        let msg = val
+            .get("message")
+            .and_then(|v| v.as_str())
+            .unwrap_or("脚本未能返回有效播放链接");
+        return Err(msg.to_string());
     }
-    let url = val
+    let raw_url = val
         .as_str()
         .or_else(|| val.get("url").and_then(|u| u.as_str()))
         .or_else(|| val.pointer("/data/url").and_then(|u| u.as_str()))
         .map(str::trim)
-        .filter(|u| u.starts_with("http://") || u.starts_with("https://"))?
-        .to_string();
+        .filter(|u| !u.is_empty())
+        .ok_or_else(|| {
+            val.get("message")
+                .and_then(|v| v.as_str())
+                .unwrap_or("脚本未能返回有效播放链接")
+                .to_string()
+        })?;
+    if !crate::net::is_valid_media_url(raw_url) {
+        return Err(crate::i18n::pick(
+            "脚本返回的音频直链无效（缺少资源路径）",
+            "Script returned an invalid audio URL (missing resource path)",
+        )
+        .to_string());
+    }
+    let url = raw_url.to_string();
 
     let mut headers = HashMap::new();
     if let Some(obj) = val.get("headers").and_then(|h| h.as_object()) {
@@ -431,7 +513,7 @@ fn extract_resolved_url(
         .and_then(|q| q.as_str())
         .unwrap_or(quality)
         .to_string();
-    Some(ScriptResolveOut {
+    Ok(ScriptResolveOut {
         url,
         headers,
         quality: actual_q,
@@ -617,6 +699,76 @@ mod tests {
             .expect("should capture update");
         assert_eq!(upd.version, "1.1.0");
         assert_eq!(upd.url, "https://example.com/update.js");
+    }
+
+    #[test]
+    fn rejects_bare_host_url_and_falls_back_quality_and_maps_qq_songmid() {
+        let script = r#"
+        exports.manifest = {
+          manifestVersion: 3,
+          id: "test.fallback-quality",
+          name: "降级测试",
+          version: "1.0.0",
+          provides: {
+            providers: [{ id: "tx", name: "QQ音乐", qualities: ["320k", "128k"] }]
+          }
+        };
+        exports.modules = {
+          "share.resolve": async function() {
+            return {
+              async musicUrl(source, info, quality) {
+                if (info.songmid !== "003WBGyS2xXbY5" || info.strMediaMid !== "002RA7SW3cz7EK") {
+                  throw new Error("bad mapping: " + JSON.stringify(info));
+                }
+                if (quality === "320k") {
+                  return "https://aqqmusic.tc.qq.com/";
+                }
+                return "https://aqqmusic.tc.qq.com/M500" + info.songmid + ".mp3?vkey=ok";
+              }
+            };
+          }
+        };
+        "#;
+
+        let out = resolve_url(
+            script,
+            "{}",
+            &ScriptResolveReq {
+                platform: "qq".into(),
+                song_id: "003WBGyS2xXbY5".into(),
+                media_mid: "002RA7SW3cz7EK".into(),
+                hash: String::new(),
+                title: "异梦".into(),
+                artist: "陈奕迅".into(),
+                album: String::new(),
+                quality: "high".into(),
+            },
+        )
+        .expect("should fall back from bare host 320k to valid 128k");
+        assert_eq!(out.quality, "128k");
+        assert!(out.url.contains("/M500003WBGyS2xXbY5.mp3"));
+
+        // 全部档位均返回裸域名时必须拒绝
+        let always_bare = script.replace(
+            r#"return "https://aqqmusic.tc.qq.com/M500" + info.songmid + ".mp3?vkey=ok";"#,
+            r#"return "https://aqqmusic.tc.qq.com/";"#,
+        );
+        let err = resolve_url(
+            &always_bare,
+            "{}",
+            &ScriptResolveReq {
+                platform: "qq".into(),
+                song_id: "003WBGyS2xXbY5".into(),
+                media_mid: "002RA7SW3cz7EK".into(),
+                hash: String::new(),
+                title: "异梦".into(),
+                artist: "陈奕迅".into(),
+                album: String::new(),
+                quality: "high".into(),
+            },
+        )
+        .expect_err("bare host URL must be rejected");
+        assert!(err.contains("直链无效") || err.contains("invalid audio URL"), "unexpected err: {err}");
     }
 
     #[test]

@@ -303,7 +303,7 @@ pub fn song_url(
 
     if let Some(infos) = resp.pointer("/req_1/data/midurlinfo").and_then(|v| v.as_array()) {
         for ((_, ext, label), mi) in rungs.iter().zip(infos.iter()) {
-            let purl = mi.get("purl").and_then(|p| p.as_str()).unwrap_or("");
+            let purl = mi.get("purl").and_then(|p| p.as_str()).unwrap_or("").trim();
             if purl.is_empty() {
                 continue;
             }
@@ -312,6 +312,9 @@ pub fn song_url(
             } else {
                 format!("{sip}{purl}")
             };
+            if !crate::net::is_valid_media_url(&url) {
+                continue;
+            }
             // 若 CgiGetTrackInfo 未返回文件大小元数据，对高阶档位做一次轻量 Range 探活防 404
             if !has_file_meta && *ext == "flac" {
                 if let Err(ureq::Error::Status(status, _)) = http_agent()

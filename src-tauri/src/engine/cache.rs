@@ -112,6 +112,13 @@ impl Engine {
             )
             .into());
         }
+        if !crate::net::is_valid_media_url(&url) {
+            return Err(crate::i18n::pick(
+                "无效的音频直链（缺少文件路径）",
+                "Invalid audio URL (missing resource path)",
+            )
+            .into());
+        }
         if url.contains(".m3u8") {
             return Err(crate::i18n::pick(
                 "暂不支持 m3u8/HLS 流，请使用音频文件直链",
@@ -254,16 +261,16 @@ impl Engine {
                     // 仅当用户仍在等待或正在流式播放这首时才上报 download-failed，
                     // 避免已切到其他曲目后旧下载失败误触发连跳熔断
                     let part_str = cache.to_string_lossy().into_owned();
-                    let still_relevant = engine.want_url.read().as_deref() == Some(key.as_str())
-                        || engine
-                            .active_streaming
-                            .read()
-                            .as_ref()
-                            .is_some_and(|(p, _)| *p == part_str);
-                    if still_relevant {
+                    let still_waiting = engine.want_url.read().as_deref() == Some(key.as_str());
+                    let is_streaming = engine
+                        .active_streaming
+                        .read()
+                        .as_ref()
+                        .is_some_and(|(p, _)| *p == part_str);
+                    if still_waiting || is_streaming {
                         let _ = app.emit(
                             "player://download-failed",
-                            serde_json::json!({ "error": e }),
+                            serde_json::json!({ "error": e, "streaming": is_streaming }),
                         );
                     }
                     // 用户仍在等这首时清除意图，便于下次点击重新发起下载
@@ -477,7 +484,7 @@ fn download_inner(
         }
         if let Some(hdrs) = extra_headers {
             for (k, v) in hdrs {
-                if !k.eq_ignore_ascii_case("content-length") {
+                if !k.eq_ignore_ascii_case("content-length") && !k.eq_ignore_ascii_case("host") {
                     req = req.set(k, v);
                 }
             }

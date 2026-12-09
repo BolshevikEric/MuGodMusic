@@ -1092,7 +1092,7 @@ pub async fn ext_script_test(
             db::get_ext_script(&conn, &id).ok_or_else(|| "脚本不存在".to_string())?
         };
         let code = read_script_code(&state, &rec)?;
-        ext_source::resolve_url(
+        ext_source::resolve_playable_url(
             &code,
             &rec.config_json,
             &ScriptResolveReq {
@@ -1175,7 +1175,7 @@ pub async fn ext_script_play(
                     continue;
                 }
             };
-            let resolved = match ext_source::resolve_url(
+            let resolved = match ext_source::resolve_playable_url(
                 &code,
                 &rec.config_json,
                 &ScriptResolveReq {
